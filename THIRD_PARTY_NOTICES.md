@@ -7,6 +7,9 @@ The top-level MIT license covers the original JobDoor code and assets. It does n
 | Astryx components and neutral theme | MIT | [Meta Astryx](https://github.com/meta/astryx), [notice](react-ui/notices/Astryx-MIT.txt) |
 | StyleX | MIT | [StyleX](https://github.com/facebook/stylex), [notice](react-ui/notices/StyleX-MIT.txt) |
 | Figtree font | SIL Open Font License 1.1 | [Figtree](https://github.com/erikdkennedy/figtree), [notice](react-ui/notices/Figtree-OFL.txt) |
+| DejaVu Sans and Serif | Bitstream Vera and DejaVu terms | [Bundled notice](react-ui/notices/DejaVu-LICENSE.txt) |
+| pdf-lib and fontkit | MIT | [pdf-lib](https://github.com/Hopding/pdf-lib), [fontkit notice](react-ui/notices/Fontkit-MIT.txt) |
+| fflate | MIT | [fflate](https://github.com/101arrowz/fflate) |
 | PDF.js | Apache 2.0 | [Mozilla PDF.js](https://github.com/mozilla/pdf.js/blob/master/LICENSE) |
 | React and React DOM | MIT | [React](https://github.com/facebook/react/blob/main/LICENSE) |
 | Tailwind CSS | MIT | [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss/blob/main/LICENSE) |

@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/jobdoor-home.webp" alt="JobDoor's start screen: choose a CV, review matches, then save a draft" width="100%"></p>
+<p align="center"><img src="assets/jobdoor-home.webp" alt="JobDoor's start screen: choose a CV to match jobs and prepare application documents" width="100%"></p>
 <h1 align="center">JobDoor</h1>
 <p align="center"><em>Find jobs in Germany. See why they match your CV.</em></p>
 <p align="center">
@@ -9,11 +9,11 @@
 </p>
 <p align="center"><a href="https://career-check-demo.surge.sh/">Try the browser preview</a> · <a href="#quick-start">Run locally</a> · <a href="#how-it-works">See the walkthrough</a></p>
 
-Job boards give you a list. JobDoor puts a line from the job ad next to the line from your CV that explains why the role is on the list. You can check whether the ad asks for German, edit a cover letter draft, and put it in your tracker. Nothing is sent to an employer.
+Choose your CV once. JobDoor finds roles in Germany and prepares a tailored CV and cover letter for your top matches. See what from your CV earned each spot. Your CV stays in the browser, and you decide what to send.
 
 ## Quick start
 
-Open the [browser preview](https://career-check-demo.surge.sh/) and select **Try a sample CV**. No account or download needed. The sample uses a fictional CV with the public job feed.
+Open the [browser preview](https://career-check-demo.surge.sh/) and select **Try a sample CV**. No account or CV upload to a server. The sample uses a fictional CV with the public job feed and will not open an employer site.
 
 To run the browser app from this repository, use Node.js 22.24 or newer:
 
@@ -29,28 +29,28 @@ Open the local address Vite prints. The app starts in English; use **DE** to swi
 
 ### 1. Start with your CV
 
-Choose a PDF with selectable text or a TXT file, up to 10 MB. You can also paste the text. JobDoor reads it in your tab and fetches the first page of Arbeitnow's public listings separately. Your CV and filters are not sent in that request.
+Choose a searchable PDF or TXT (up to 10 MB), or paste the text. JobDoor reads it in your tab and fetches the first page of Arbeitnow separately. It ranks up to three top matches for you and shows matching CV terms for each role. This is evidence overlap, not a prediction about hiring or eligibility.
 
-### 2. Check the reason, not a score
+![JobDoor shows a three-role shortlist with the matching skills, ready documents, three CV template choices, and an Apply button per role](assets/jobdoor-shortlist.webp)
 
-A match is a skill term JobDoor found in both the ad and your CV. Open a role to see the two quotes and the language, education or work-authorization wording we could find. An unstated requirement is still unknown. The employer's original wording stays in its original language.
+### 2. Pick a CV template
 
-![JobDoor compares the quoted Excel and HubSpot text from a fictional posting with excerpts from a fictional student CV](assets/jobdoor-matches.webp)
+JobDoor prepares two documents per top match: a tailored A4 CV and an editable cover letter. It highlights relevant wording from your CV without inventing experience. **Continental** has serif headings and aligned dates; **Academic Classic** is a conservative single-column design; **Modern Professional** uses simple accent rules. Open **Preview documents** to see the actual PDF or edit the draft.
 
-### 3. Edit the draft and keep your place
+![Continental CV exported by JobDoor, showing a name and contact header, aligned dates, and original evidence beside clear section headings](assets/jobdoor-cv-continental.webp)
 
-JobDoor makes a starting draft from the evidence you supplied. Add why you want the job and read it back before applying. Save it to the Tracker, change its stage, or use **Open saved draft** to get the same text and supporting quotes back in the Application kit. You can print the letter or save it as an A4 PDF.
+[Academic Classic preview](assets/jobdoor-cv-classic.webp) · [Modern Professional preview](assets/jobdoor-cv-modern.webp)
 
-![JobDoor Tracker shows a role at Draft and an Open saved draft button](assets/jobdoor-tracker.webp)
+### 3. Apply on the listing
 
-![Application kit shows the saved letter and the job-ad and CV excerpts beside it](assets/jobdoor-kit.webp)
+**Apply** downloads the CV and cover letter together in a ZIP and opens the Arbeitnow listing in a new tab. Unzip the files and attach them on the employer’s application site if applications are open. You submit there; JobDoor sends nothing. You can download each PDF separately, or save a draft in the Tracker to reopen its exact text and the evidence behind it.
 
-The walkthrough uses a fictional CV and postings in the real app. It does not show applications sent or interviews won.
+The screenshots use a fictional CV and fictional jobs in the real app. They do not show applications sent or results obtained.
 
 ## What this preview does not do
 
 - It does not search the whole market or verify that every listing is still open. Check the original posting before applying.
-- It does not read image-only or locked PDFs. Paste the text if you can select it elsewhere.
+- Image-only, locked or unreadable PDFs may need pasted text. Check the exported text and layout before attaching your CV.
 - Refresh clears the hosted workspace. The Tracker CSV keeps role and status data, not letters or CV excerpts.
 - It has no account, model connection or live submission. Any sending rehearsal uses fictional data and sends nothing.
 
@@ -61,7 +61,7 @@ Prefer to check a specific ad? Open **Job check**, paste the posting, and review
 - `react-ui/`: browser app, English/German UI, local PDF reading, match review and Tracker.
 - `public/`: shared job-ad checker, draft editor, export and print views.
 - `server.mjs`: separate Node-based local preview. Run `npm start` in the repository root, then open the loopback address it prints. Use fictional data for that development path.
-- [Release notes and limits](docs/STATUS.md) · [Production checklist](docs/RELEASE-GATES.md)
+- [Release notes and limits](docs/STATUS.md) · [CV layout benchmark](docs/CV-LAYOUT-BENCHMARK.md) · [Production checklist](docs/RELEASE-GATES.md)
 
 ## License
 
