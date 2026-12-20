@@ -1,0 +1,13 @@
+import { mkdir,writeFile,readFile,copyFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { resolve,join } from 'node:path';
+const project=fileURLToPath(new URL('../',import.meta.url));
+const out=resolve(process.argv[2]||'web-dist');
+if(out===project||out===join(project,'public'))throw Error('A separate output folder is required');
+await mkdir(out,{recursive:true});
+for(const asset of ['app.css','app.mjs','domain.mjs','labels.mjs','readiness.mjs','backup.mjs','handoff.mjs','print-clean.mjs'])await copyFile(join(project,'public',asset),join(out,asset));
+await copyFile(join(project,'web-preview/hosted-preview.mjs'),join(out,'hosted-preview.mjs'));
+const html=await readFile(join(project,'public/index.html'),'utf8');
+await writeFile(join(out,'index.html'),html.replace('<html lang="de">','<html lang="de" data-hosted-preview="true">').replace('<meta charset="utf-8">','<meta charset="utf-8"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\'; connect-src \'none\'; img-src \'self\' data:; object-src \'none\'; base-uri \'none\'; form-action \'none\'">').replace('<body>','<body><div id="hosted-preview-notice" role="note"></div>'));
+await writeFile(join(out,'robots.txt'),'User-agent: *\nDisallow: /\n');
+console.log(out);

@@ -1,0 +1,14 @@
+.workspace/
+node_modules/
+*.deskbackup
+*.db
+*.db-journal
+react-ui/src/legacy/
+react-ui/public/robots.txt
+react-ui/dist/
+web-dist/
+react-ui/public/licenses/
+react-ui/public/PDFJS-LICENSE.txt
+react-ui/src/lib/discovery-shared.mjs
+
+react-ui/public/jobdoor.svg

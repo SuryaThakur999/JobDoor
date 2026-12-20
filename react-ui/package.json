@@ -1,0 +1,30 @@
+{
+  "name": "jobdoor-browser-preview",
+  "version": "0.4.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prep": "node stage.mjs",
+    "dev": "npm run prep && vite --host 127.0.0.1",
+    "build": "npm run prep && tsc --noEmit && vite build",
+    "test": "npm run prep && node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "0.7.30",
+    "@astryxdesign/theme-neutral": "0.7.30",
+    "@stylexjs/stylex": "0.19.2",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "lucide-react": "1.94.0",
+    "pdfjs-dist": "6.5.438",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
+  },
+  "license": "MIT"
+}

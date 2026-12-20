@@ -1,0 +1,2 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {makeHandoff} from '../public/handoff.mjs';
+test('manual provider handoff contains only requested fields and no profile metadata',()=>{const sample=makeHandoff({jobText:'Work with SQL.',proof:[{skill:'SQL',proof:'Built charts',homeAddress:'not included'}],locale:'de',profile:{email:'no@example.invalid'}});assert.match(sample,/Work with SQL|Built charts/);assert.doesNotMatch(sample,/no@example.invalid|not included/);assert.match(sample,/sende nichts/);});

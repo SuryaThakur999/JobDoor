@@ -1,0 +1,11 @@
+const kind='bewerbungsdesk-local-backup';
+const rounds=600000;
+const maxBytes=1_500_000;
+const encoder=new TextEncoder(), decoder=new TextDecoder('utf-8',{fatal:true});
+const additional=encoder.encode(`${kind}:v1`);
+function to64(bytes){const a=[];for(let i=0;i<bytes.length;i+=16384)a.push(String.fromCharCode(...bytes.subarray(i,i+16384)));return btoa(a.join(''));}
+function from64(x){if(typeof x!=='string'||x.length>2_050_000||!/^[A-Za-z0-9+/]+={0,2}$/.test(x))throw Error('backup_invalid');return Uint8Array.from(atob(x),c=>c.charCodeAt(0));}
+function passwordBytes(p){if(typeof p!=='string'||[...p].length<12||[...p].length>256)throw Error('backup_password');return encoder.encode(p);}
+async function derive(secret,salt,usage){const base=await crypto.subtle.importKey('raw',passwordBytes(secret),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:rounds},base,{name:'AES-GCM',length:256},false,[usage]);}
+export async function createBackup(state,secret){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));const data=encoder.encode(JSON.stringify({...state,approvals:{},sandboxEnabled:false}));if(data.length>maxBytes)throw Error('backup_too_big');const key=await derive(secret,salt,'encrypt');const sealed=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:additional,tagLength:128},key,data);return JSON.stringify({format:kind,version:1,salt:to64(salt),iv:to64(iv),ciphertext:to64(new Uint8Array(sealed))});}
+export async function readBackup(file,secret){if(typeof file!=='string'||file.length>2_050_000)throw Error('backup_invalid');const meta=JSON.parse(file);if(!meta||meta.format!==kind||meta.version!==1)throw Error('backup_invalid');const salt=from64(meta.salt),iv=from64(meta.iv),data=from64(meta.ciphertext);if(salt.length!==16||iv.length!==12||data.length<17||data.length>maxBytes+16)throw Error('backup_invalid');const key=await derive(secret,salt,'decrypt');try{const opened=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:additional,tagLength:128},key,data);const s=JSON.parse(decoder.decode(opened));if(!s||s.version!==1||!Array.isArray(s.jobs)||s.jobs.length>300||!s.profile||!s.entries||!s.drafts)throw Error('backup_invalid');return {...s,approvals:{},sandboxEnabled:false};}catch{throw Error('backup_invalid');}}
