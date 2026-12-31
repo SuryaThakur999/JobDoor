@@ -11,12 +11,12 @@ let day = '', dayCount = 0;
 function gate(ip) {
   const now = Date.now(), today = new Date().toISOString().slice(0, 10);
   if (today !== day) { day = today; dayCount = 0; }
-  if (dayCount >= 400) return 'This writer has reached its daily limit. Try again tomorrow.';
+  if (dayCount >= 150) return { code: 'daily_limit', error: 'The AI writer has reached its limit for today. It comes back at 09:00 (Berlin time). Everything else still works: your CV, the matches and the standard letter.' };
   const r = hits.get(ip) || { start: now, n: 0 };
   if (now - r.start > 3600e3) { r.start = now; r.n = 0; }
-  if (r.n >= 20) return 'You have used the writer 20 times this hour. Try again later.';
+  if (r.n >= 6) return { code: 'hour_limit', error: 'The AI writer has been used 6 times from this connection in the last hour. Try again in an hour; everything else still works.' };
   r.n++; hits.set(ip, r); dayCount++;
-  return '';
+  return null;
 }
 function prompt(jobTitle, company, ad, cv) {
   return `You write one cover letter for one job, using only facts that appear in the CV below.
@@ -173,7 +173,7 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
   const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown';
   const blocked = gate(ip);
-  if (blocked) return res.status(429).json({ error: blocked });
+  if (blocked) return res.status(429).json(blocked);
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
   const ad = String(body.ad || ''), cv = String(body.cv || '');
   const kind = body.kind === 'cv' ? 'cv' : 'letter';
@@ -204,7 +204,8 @@ export default async function handler(req, res) {
       if (r3.ok) j = await r3.json(); else { const e3 = await r3.text(); return res.status(502).json({ error: e3.slice(0, 200) }); }
     } else if (!r.ok) {
       const msg = (j && j.error && j.error.message) || 'model error';
-      return res.status(r.status === 429 ? 429 : 502).json({ error: msg });
+      if (r.status === 429) return res.status(429).json({ code: 'model_quota', error: 'The AI writer has reached its limit for today. It comes back at 09:00 (Berlin time). Everything else still works: your CV, the matches and the standard letter.' });
+      return res.status(502).json({ error: msg });
     }
     const cand = j.candidates && j.candidates[0];
     const text = ((cand && cand.content && cand.content.parts) || []).filter(p => p.text).map(p => p.text).join('').trim();
@@ -222,12 +223,13 @@ export default async function handler(req, res) {
       const prof = await profileEvidence(profOut, cv, key);
       if (bad || badVoice || unverified || !prof.ok || text.length < 400 || tooSimilar > 0.8 || profileCopy > 0.6 || unsupported.length) {
         const hint = !prof.ok ? 'These PROFILE sentences are not supported by a line of the CV, so remove them or replace them with a statement the CV supports: ' + prof.missing.slice(0, 4).map(x => '"' + x + '"').join(' | ') + '.' : unverified ? 'The checker could not verify your claims. Keep every statement to a fact the CV states in a single line.' : bad ? 'Your previous answer failed this check: it used "' + bad + '", which is not in the CV. Use only wording and facts from the CV.' : badVoice ? 'Your previous answer wrote about "this candidate" or "the candidate". Write in the CV\'s own voice, never in the third person.' : unsupported.length ? 'These sentences are not supported by the CV, so remove or rewrite them: ' + unsupported.slice(0, 6).map(x => '"' + String(x.text).slice(0, 160) + '"').join(' | ') + '. Every statement must trace to a line of the CV.' : profileCopy > 0.6 ? 'Your previous PROFILE paragraph copied the CV almost word for word. Write the PROFILE as two or three new sentences of your own that answer this ad, using only facts the CV states.' : 'Your previous answer copied the CV too closely. Rewrite the profile and the bullets in different words.';
+        for (const temp of [0.6, 0.85]) {
         const r2 = await fetch(ENDPOINT, {
           method: 'POST',
           headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: cvPrompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hint + '\nStart the PROFILE from this sentence of the CV and re-word it: "' + (profileOf(cv).split(/(?<=\.)\s+/)[0] || '').slice(0, 300) + '". Keep every other sentence tied to a line of the CV.' }] }],
-            generationConfig: { temperature: 0.6, maxOutputTokens: 2400 }
+            generationConfig: { temperature: temp, maxOutputTokens: 2400 }
           })
         });
         const j2 = await r2.json();
@@ -244,6 +246,7 @@ export default async function handler(req, res) {
           const unv2 = c2r.skipped;
           const prof2c = await profileEvidence(p2, cv, key);
           if (!bad2 && !v2 && !unv2 && prof2c.ok && !u2.length && t2.length >= 400 && sim2 <= 0.8 && prof2 <= 0.6) { if (verifiedCache.size > 200) verifiedCache.clear(); verifiedCache.set(ck, t2); return res.status(200).json({ cv: t2, model: j2.modelVersion || MODEL, retried: true, overlap: Number(sim2.toFixed(2)), profileOverlap: Number(prof2.toFixed(2)), claimsChecked: !c2r.skipped }); }
+        }
         }
         return res.status(422).json({ error: bad ? 'fact check failed on ' + bad : badVoice ? 'third-person voice' : !prof.ok ? 'profile claim without a CV line: ' + String(prof.missing[0] || '').slice(0, 120) : unverified ? 'claims could not be verified' : unsupported.length ? 'unsupported claim: ' + String(unsupported[0].text).slice(0, 120) : tooSimilar > 0.8 ? 'rewrite was a copy of the CV' : profileCopy > 0.6 ? 'profile was copied from the CV' : 'rewrite too short' });
       }
