@@ -45,6 +45,16 @@ function showLimit(text, heading) {
 // page is the editable template draft. Show the PDF letter next to it, labelled,
 // so nobody reviews one text and downloads another.
 const letterByTitle = new Map();
+// The writer returns the panel verdict with every CV. Keep it per job so the kit
+// can show the score next to the documents instead of losing it in the response.
+const panelByTitle = new Map();
+function rememberPanel(body, data) {
+  if (!data || typeof data.panel !== 'number') return;
+  let b = {}; try { b = JSON.parse(body); } catch {}
+  const t = String(b.jobTitle || '').trim().toLowerCase();
+  if (t) panelByTitle.set(t, { panel: data.panel, attempts: data.attempts, firstScore: data.firstScore });
+}
+if (typeof window !== 'undefined') window.__jdPanelFor = (title) => panelByTitle.get(String(title || '').trim().toLowerCase()) || null;
 function showPdfLetter() {
   const entry = [...letterByTitle.values()][letterByTitle.size - 1];
   if (!entry) return;
@@ -92,6 +102,7 @@ window.fetch = async function (input, init) {
   const store = read();
   const hit = store[key];
   if (hit && hit.at && Date.now() - hit.at < TTL) {
+    rememberPanel(body, hit.data);
     return new Response(JSON.stringify(hit.data), { status: 200, headers: { 'Content-Type': 'application/json', 'X-JD-Cache': 'hit' } });
   }
   const res = await original(input, init);
@@ -110,6 +121,7 @@ window.fetch = async function (input, init) {
       const data = await res.clone().json();
       if (data && (data.letter || data.cv)) {
         store[key] = { at: Date.now(), data }; save(store);
+        rememberPanel(body, data);
         
         if (data.letter) { letterByTitle.set(key, data.letter); setTimeout(showPdfLetter, 50); }
       }
