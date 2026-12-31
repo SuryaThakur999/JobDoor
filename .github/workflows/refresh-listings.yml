@@ -41,6 +41,6 @@ jobs:
           git checkout --orphan snapshots
           git rm -rf . --quiet
           cp "$RUNNER_TEMP"/snap/*.json .
-          git add -A
+          git add -- "*.json"
           git commit -m "Refresh listings"
           git push --force origin snapshots
