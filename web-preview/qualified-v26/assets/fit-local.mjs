@@ -581,7 +581,26 @@ function fitOne(job,ctx,base,scope){
    const strongEvidence=baseLen>=3||(baseLen>=2&&covRatio>=0.5);
    const famHit=cvFam.length&&(raw.some(r=>cvFam.includes(r.id))||titleHit);
    if(strongEvidence&&(unknownFamily||famHit))return {state:'review',job,reasons:[{code:'partial-evidence',quote:`Partial overlap with your CV: ${baseLen} of the ${covTotal||baseLen} requirements this ad lists. Read the duties before applying.`}]};
-   if(!unknownFamily||!base?.matched?.length||base.matched.length<3)return {state:'ignore',job,gate:'occupation-evidence'};
+   {
+    // Nothing above could prove the occupation, but the user asked to see why, not a silent zero.
+    // Rank the closest listings by how much of the ad the CV actually evidences.
+    const cvBlob=String([(ctx.work||[]).map(w=>w.title).join(' '),ctx.educationText||'',(ctx.actions||[]).join(' ')].join(' ')).toLowerCase();
+    const titleOverlap=[...wordSet(job.title)].filter(w=>cvBlob.includes(w)).length;
+    const covN=Number(base?.coverage?.matched)||0, covT=Number(base?.coverage?.total)||0;
+    // Absolute overlap matters more than ratio: a one-line ad must not outrank a 4-of-8 real overlap.
+    const nearScore=(base?.matched?.length||0)*10+(covT>=3?(covN/covT)*10:(covT?covN/covT*2:0))+titleOverlap*2;
+    const gapList=(base?.gaps||[]).map(g=>String(g&&g.skill||g||'')).filter(Boolean).slice(0,3);
+    // A near miss still has to be plausibly the user's field: drop engineering ads for a non-technical CV,
+    // and drop listings that share nothing but one generic word.
+    const techTitle=technicalField.test(job.title)||/\b(?:engineer|engineering|scientist|developer|architect|devops|sre|machine learning)\b/i.test(job.title);
+    const cvTechnical=Boolean(ctx.primary[0]&&ctx.primary[0][0]==='process');
+    if((techTitle&&!cvTechnical)||((base?.matched?.length||0)<2&&!titleOverlap))return {state:'ignore',job,gate:'occupation-evidence'};
+    const gapPhrase=gapList.length?` It also asks for ${gapList.join(', ')}.`:'';
+    const quote=base?.matched?.length
+      ? (covT<=1?`The only requirement term this ad lists appears in your CV.${gapPhrase}`:`${covN} of ${covT} requirement terms in this ad appear in your CV.${gapPhrase}`)
+      : `No requirement in this ad matches your CV yet${titleOverlap?' beyond the job title':''}. It is listed only because the role is open in this market.`;
+    return {state:'review',job,gate:'near-miss',nearScore,reasons:[{code:'near-miss',quote}]};
+   }
    return {state:'review',job,reasons:[{code:'role-evidence',quote:'This job family has not been confidently mapped. Review its duties before applying.'}]};
   }
  }
@@ -736,5 +755,12 @@ export function localFit(jobs,cv,base=[],scope={}){
  const ctx=fitContext(cv), lookup=new Map(base.map(x=>[x.job.url,x]));
  const items=jobs.map(j=>fitOne(j,ctx,lookup.get(j.url),scope));
  const ranked=items.filter(x=>x.state==='core').map(x=>x.match).sort((a,b)=>b.rank-a.rank||(b.job.posted||0)-(a.job.posted||0)||a.job.title.localeCompare(b.job.title));
- const review=items.filter(x=>x.state==='review');return {ranked,review:[...review.filter(x=>x.gate!=='unverified-duties'&&!x.showSourceLink).slice(0,20),...review.filter(x=>x.showSourceLink||x.gate==='unverified-duties')],ctx};
+ const review=items.filter(x=>x.state==='review');
+ const usual=review.filter(x=>x.gate!=='unverified-duties'&&x.gate!=='near-miss');
+ const near=review.filter(x=>x.gate==='near-miss').sort((a,b)=>(b.nearScore||0)-(a.nearScore||0)).slice(0,20);
+ const flagged=[...usual.filter(x=>!x.showSourceLink).slice(0,20),...review.filter(x=>x.showSourceLink||x.gate==='unverified-duties')];
+ // A search that ranks nothing must still tell the user where they stand: show the closest listings instead of an empty page.
+ // The near list is trimmed to the room left in the panel, so the count above and the cards below always agree.
+ const shown=ranked.length?[]:near.slice(0,Math.max(0,20-flagged.length));
+ return {ranked,review:ranked.length?flagged:[...flagged,...shown],near:shown,ctx};
 }
