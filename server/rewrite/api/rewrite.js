@@ -70,6 +70,15 @@ async function groqChat(text, { temperature = 0.3, maxTokens = 900 } = {}) {
 // Gemini first, Groq when Gemini is out of budget or down. Either provider alone
 // still works, which is what the previous version got wrong.
 async function chat(text, opts = {}) {
+  // opts.primary lets an evaluation ask for the other provider first, so the two
+  // can be compared on the same input. Production always leads with Gemini.
+  if (opts.primary === 'groq') {
+    const q0 = await groqChat(text, opts);
+    if (q0.ok) return q0;
+    const g0 = await geminiChat(text, opts);
+    if (g0.ok) return g0;
+    return q0.status === 429 && g0.status !== 429 ? g0 : q0;
+  }
   const g = await geminiChat(text, opts);
   if (g.ok) return g;
   const q = await groqChat(text, opts);
@@ -428,8 +437,9 @@ export default async function handler(req, res) {
   const key = process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY;
   if (!key) return res.status(500).json({ error: 'writer is not configured' });
   try {
+    const primary = String(body.primary || '').toLowerCase() === 'groq' ? 'groq' : 'gemini';
     const g = await chat(kind === 'cv' ? cvPrompt(jobTitle, company, ad, cv) : prompt(jobTitle, company, ad, cv),
-      { temperature: kind === 'cv' ? 0.2 : 0.3, maxTokens: kind === 'cv' ? 2400 : 900 });
+      { temperature: kind === 'cv' ? 0.2 : 0.3, maxTokens: kind === 'cv' ? 2400 : 900, primary });
     if (!g.ok) {
       if (g.status === 429) return res.status(429).json({ code: 'model_quota', error: 'The AI writer has reached its limit for today. It comes back at 09:00 (Berlin time). Everything else still works: your CV, the matches and the standard letter.' });
       if (g.status === 500) return res.status(500).json({ error: 'writer is not configured' });
@@ -487,7 +497,7 @@ export default async function handler(req, res) {
         }
         const hint = hintFor(ev.diagnosis);
         if (!hint || Date.now() - started > 42000) break;
-        const g2 = await chat(cvPrompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hint + '\nStart the PROFILE from this sentence of the CV and re-word it: "' + (profileOf(cv).split(/(?<=\.)\s+/)[0] || '').slice(0, 300) + '". Keep every other sentence tied to a line of the CV.', { temperature: attempt === 0 ? 0.6 : 0.85, maxTokens: 2400 });
+        const g2 = await chat(cvPrompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hint + '\nStart the PROFILE from this sentence of the CV and re-word it: "' + (profileOf(cv).split(/(?<=\.)\s+/)[0] || '').slice(0, 300) + '". Keep every other sentence tied to a line of the CV.', { temperature: attempt === 0 ? 0.6 : 0.85, maxTokens: 2400, primary });
         if (!g2.ok) break;
         candidate = g2.text;
       }
@@ -506,7 +516,7 @@ export default async function handler(req, res) {
     const unsupL = claimsL.unsupported || [];
     if (badL || voiceL || claimsL.skipped || unsupL.length) {
       const hintL = badL ? 'It used "' + badL + '", which is not in the CV.' : voiceL ? 'It wrote about "' + voiceL + '". Write in the candidate\'s own voice, first person.' : claimsL.skipped ? 'The checker could not verify the claims.' : 'These statements are not supported by the CV: ' + unsupL.slice(0, 4).map(x => '"' + String(x.text).slice(0, 140) + '"').join(' | ') + '.';
-      const g2l = await chat(prompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hintL + ' Every sentence must trace to a line of the CV.', { temperature: 0.5, maxTokens: 900 });
+      const g2l = await chat(prompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hintL + ' Every sentence must trace to a line of the CV.', { temperature: 0.5, maxTokens: 900, primary });
       const t2l = g2l.ok ? g2l.text : '';
       if (t2l) {
         const bad2l = factCheck(t2l, cv, ad, jobTitle, company);
