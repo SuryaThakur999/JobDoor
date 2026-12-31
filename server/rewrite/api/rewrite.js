@@ -239,11 +239,9 @@ REWRITTEN CV:
 ${out}
 ORIGINAL CV:
 ${cv}`;
-  const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: ask }] }], generationConfig: { temperature: 0, maxOutputTokens: 3000 } }) });
-  if (!r.ok) return { skipped: true, unsupported: [] };
-  const j = await r.json();
-  const txt = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).filter(p => p.text).map(p => p.text).join('');
+  const g = await chat(ask, { temperature: 0, maxTokens: 3000 });
+  if (!g.ok) return { skipped: true, unsupported: [] };
+  const txt = g.text;
   const lines = txt.split('\n').map(x => x.trim()).filter(Boolean);
   const unsupported = [];
   let seen = 0;
@@ -270,11 +268,9 @@ PROFILE:
 ${profile}
 CV:
 ${cv}`;
-  const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: ask }] }], generationConfig: { temperature: 0, maxOutputTokens: 1500 } }) });
-  if (!r.ok) return { ok: false, missing: ['checker unavailable'] };
-  const j = await r.json();
-  const txt = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).filter(p => p.text).map(p => p.text).join('');
+  const g = await chat(ask, { temperature: 0, maxTokens: 1500 });
+  if (!g.ok) return { ok: false, missing: ['checker unavailable'], unavailable: true };
+  const txt = g.text;
   const norm = x => String(x || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const cvNorm = norm(cv);
   const missing = [];
@@ -311,7 +307,7 @@ function factCheck(out, cv, ad, title = '') {
       if (!/^[A-ZÄÖÜ][A-Za-zÄÖÜäöüß&.'-]{2,}$/.test(w)) continue;
       const entity = /\d/.test(w) || /[a-zäöüß][A-ZÄÖÜ]/.test(w) || cap(words[i - 1]) || cap(words[i + 1]);
       if (!entity) continue;
-      const key = w.toLowerCase().replace(/[^a-zäöüß&.'-]/g, '');
+      const key = w.toLowerCase().replace(/[^a-zäöüß&.'-]/g, '').replace(/[.'-]+$/, '');
       if (!key || stop.has(key)) continue;
       const inCv = cvFlat.toLowerCase().includes(key) || cvNoHyphen.includes(key.replace(/-/g, ''));
       // A word the job title uses, or one the ad itself writes in lowercase, is an
@@ -366,10 +362,13 @@ export default async function handler(req, res) {
       const profileLifted = profileIsLifted(profOut, profCv);
       const badVoice = voiceCheck(text);
       let claims = await claimCheck(text, cv, key, jobTitle);
-      if (claims.skipped) claims = await claimCheck(text, cv, key, jobTitle);
+      if (claims.skipped) { await new Promise(z => setTimeout(z, 800)); claims = await claimCheck(text, cv, key, jobTitle); }
+      if (claims.skipped) return res.status(503).json({ code: 'writer_unavailable', error: 'The AI writer is unavailable right now. Everything else still works: your CV, the matches and the standard letter.' });
       const unsupported = claims.unsupported || [];
       const unverified = claims.skipped;
-      const prof = await profileEvidence(profOut, cv, key);
+      let prof = await profileEvidence(profOut, cv, key);
+      if (prof.unavailable) { await new Promise(z => setTimeout(z, 800)); prof = await profileEvidence(profOut, cv, key); }
+      if (prof.unavailable) return res.status(503).json({ code: 'writer_unavailable', error: 'The AI writer is unavailable right now. Everything else still works: your CV, the matches and the standard letter.' });
       if (bad || badVoice || unverified || !prof.ok || text.length < 400 || tooSimilar > 0.8 || profileLifted || unsupported.length) {
         const hint = !prof.ok ? 'These PROFILE sentences are not supported by a line of the CV, so remove them or replace them with a statement the CV supports: ' + prof.missing.slice(0, 4).map(x => '"' + x + '"').join(' | ') + '.' : unverified ? 'The checker could not verify your claims. Keep every statement to a fact the CV states in a single line.' : bad ? 'Your previous answer failed this check: it used "' + bad + '", which is not in the CV. Use only wording and facts from the CV.' : badVoice ? 'Your previous answer wrote about "this candidate" or "the candidate". Write in the CV\'s own voice, never in the third person.' : unsupported.length ? 'These sentences are not supported by the CV, so remove or rewrite them: ' + unsupported.slice(0, 6).map(x => '"' + String(x.text).slice(0, 160) + '"').join(' | ') + '. Every statement must trace to a line of the CV.' : profileLifted ? 'Your previous PROFILE paragraph copied the CV almost word for word. Write the PROFILE as two or three new sentences of your own that answer this ad, using only facts the CV states.' : 'Your previous answer copied the CV too closely. Rewrite the profile and the bullets in different words.';
         for (const temp of [0.6, 0.85]) {
