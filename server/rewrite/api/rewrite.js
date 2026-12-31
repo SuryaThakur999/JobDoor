@@ -1,6 +1,9 @@
 // Cover-letter writer. The model key lives only in this deployment's env.
 // Input: the job ad and the candidate's own CV text. Nothing is stored.
+import { createHash } from 'node:crypto';
 const MODEL = 'gemini-3.5-flash-lite';
+const verifiedCache = new Map();
+const cacheKey = (t, c, cv) => createHash('sha256').update(t + '|' + c + '|' + cv).digest('hex');
 const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 const ALLOW = ['https://career-check-demo.surge.sh','http://127.0.0.1:8899','http://localhost:8899'];
 const hits = new Map();
@@ -41,6 +44,8 @@ Rules, all mandatory:
 - For every role keep the company line, the role line and the dates exactly as the CV writes them. Rewrite the bullets: at most four per role, most relevant to this ad first, each one sentence, starting with a verb, keeping the same facts and the same numbers.
 - Rewrite every sentence in your own words. Do not copy a sentence from the CV verbatim, except the company line, the role line, the dates, the contact line and the section headings.
 - Plain text only. No markdown, no bullets characters other than "- " at the start of a bullet line, no bold, no tables.
+- Write in the CV's own voice: no "this candidate", "this professional", "the candidate", never address the employer, never pitch. Start the profile like a headline, e.g. "Performance marketing manager with three years across paid social, SEO and CRM automation." Sentence fragments and verb-first bullets are correct.
+- Never claim a scale, a budget, a team size, a channel or a tool that the CV does not state.
 - Write in English.
 JOB TITLE: ${jobTitle}
 COMPANY: ${company}
@@ -62,6 +67,67 @@ function overlap(out, cv) {
 function profileOf(text) {
   const m = /(?:^|\n)[\s\-–—•*#=_]*(?:PROFILE|PROFIL|SUMMARY|PROFILBESCHREIBUNG)[\s\-–—•*#=_:]*\n([\s\S]{40,1500}?)(?=\n[\s\-–—•*#=_]*(?:CORE SKILLS|SKILLS|KENNTNISSE|PROFESSIONAL EXPERIENCE|BERUFSERFAHRUNG|EXPERIENCE|EDUCATION|AUSBILDUNG)\b)/i.exec(String(text || ''));
   return m ? m[1] : '';
+}
+function voiceCheck(out) {
+  const bad = /\b(?:this (?:candidate|professional|marketer|individual|person|applicant)|the (?:candidate|ideal candidate)|our client)\b/i.exec(out);
+  return bad ? bad[0] : '';
+}
+async function claimCheck(out, cv, key) {
+  const ask = `You are a strict CV fact checker.
+For every sentence in the REWRITTEN CV that states a skill, experience, metric, tool or capability, decide if the ORIGINAL CV supports it.
+A skill named in a skills line is supported if it appears anywhere in the original CV. Anything the original CV does not state is BAD.
+Reply with one line per sentence and nothing else:
+OK <sentence>
+BAD <sentence>
+REWRITTEN CV:
+${out}
+ORIGINAL CV:
+${cv}`;
+  const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: ask }] }], generationConfig: { temperature: 0, maxOutputTokens: 3000 } }) });
+  if (!r.ok) return { skipped: true, unsupported: [] };
+  const j = await r.json();
+  const txt = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).filter(p => p.text).map(p => p.text).join('');
+  const lines = txt.split('\n').map(x => x.trim()).filter(Boolean);
+  const unsupported = [];
+  let seen = 0;
+  for (const line of lines) {
+    const m = /^(OK|BAD)\b[:\s-]*(.+)$/i.exec(line);
+    if (!m) continue;
+    seen++;
+    if (m[1].toUpperCase() === 'BAD') unsupported.push({ text: m[2].slice(0, 300), why: 'not supported' });
+  }
+  if (!seen) return { skipped: true, unsupported: [], raw: txt.slice(0, 200) };
+  return { skipped: false, unsupported };
+}
+async function profileEvidence(profile, cv, key) {
+  if (!profile) return { ok: false, missing: ['no profile section'] };
+  const ask = `For each sentence of the PROFILE, give the exact line from the CV that supports it, or NONE.
+Answer with one line per sentence, nothing else: <sentence> || <exact CV line or NONE>
+PROFILE:
+${profile}
+CV:
+${cv}`;
+  const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: ask }] }], generationConfig: { temperature: 0, maxOutputTokens: 1500 } }) });
+  if (!r.ok) return { ok: false, missing: ['checker unavailable'] };
+  const j = await r.json();
+  const txt = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).filter(p => p.text).map(p => p.text).join('');
+  const norm = x => String(x || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const cvNorm = norm(cv);
+  const missing = [];
+  let seen = 0;
+  for (const line of txt.split('\n')) {
+    const i = line.indexOf('||');
+    if (i < 0) continue;
+    seen++;
+    const claim = line.slice(0, i).trim(), ev = line.slice(i + 2).trim();
+    if (/^none\b/i.test(ev) || ev.length < 12) { missing.push(claim.slice(0, 200)); continue; }
+    const probe = norm(ev).slice(0, 120);
+    if (!cvNorm.includes(probe)) missing.push(claim.slice(0, 200));
+  }
+  if (!seen) return { ok: false, missing: ['checker returned no lines'] };
+  return { ok: missing.length === 0, missing };
 }
 function factCheck(out, cv, ad) {
   const adFlat = String(ad || '').replace(/\s+/g, ' ');
@@ -104,6 +170,12 @@ export default async function handler(req, res) {
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
   const ad = String(body.ad || ''), cv = String(body.cv || '');
   const kind = body.kind === 'cv' ? 'cv' : 'letter';
+  let ck = '';
+  if (kind === 'cv') {
+    ck = cacheKey(String(body.jobTitle || ''), String(body.company || ''), cv);
+    const hit = verifiedCache.get(ck);
+    if (hit) return res.status(200).json({ cv: hit, cached: true, model: 'verified-cache' });
+  }
   const jobTitle = String(body.jobTitle || '').slice(0, 200), company = String(body.company || '').slice(0, 120);
   if (ad.length < 80 || cv.length < 80) return res.status(400).json({ error: 'ad and cv are required' });
   if (ad.length > 12000 || cv.length > 20000) return res.status(413).json({ error: 'input too long' });
@@ -135,13 +207,19 @@ export default async function handler(req, res) {
       const tooSimilar = overlap(text, cv);
       const profOut = profileOf(text), profCv = profileOf(cv);
       const profileCopy = profOut && profCv ? overlap(profOut, profCv) : 0;
-      if (bad || text.length < 400 || tooSimilar > 0.8 || profileCopy > 0.6) {
-        const hint = bad ? 'Your previous answer failed this check: it used "' + bad + '", which is not in the CV. Use only wording and facts from the CV.' : profileCopy > 0.6 ? 'Your previous PROFILE paragraph copied the CV almost word for word. Write the PROFILE as two or three new sentences of your own that answer this ad, using only facts the CV states.' : 'Your previous answer copied the CV too closely. Rewrite the profile and the bullets in different words.';
+      const badVoice = voiceCheck(text);
+      let claims = await claimCheck(text, cv, key);
+      if (claims.skipped) claims = await claimCheck(text, cv, key);
+      const unsupported = claims.unsupported || [];
+      const unverified = claims.skipped;
+      const prof = await profileEvidence(profOut, cv, key);
+      if (bad || badVoice || unverified || !prof.ok || text.length < 400 || tooSimilar > 0.8 || profileCopy > 0.6 || unsupported.length) {
+        const hint = !prof.ok ? 'These PROFILE sentences are not supported by a line of the CV, so remove them or replace them with a statement the CV supports: ' + prof.missing.slice(0, 4).map(x => '"' + x + '"').join(' | ') + '.' : unverified ? 'The checker could not verify your claims. Keep every statement to a fact the CV states in a single line.' : bad ? 'Your previous answer failed this check: it used "' + bad + '", which is not in the CV. Use only wording and facts from the CV.' : badVoice ? 'Your previous answer wrote about "this candidate" or "the candidate". Write in the CV\'s own voice, never in the third person.' : unsupported.length ? 'These sentences are not supported by the CV, so remove or rewrite them: ' + unsupported.slice(0, 6).map(x => '"' + String(x.text).slice(0, 160) + '"').join(' | ') + '. Every statement must trace to a line of the CV.' : profileCopy > 0.6 ? 'Your previous PROFILE paragraph copied the CV almost word for word. Write the PROFILE as two or three new sentences of your own that answer this ad, using only facts the CV states.' : 'Your previous answer copied the CV too closely. Rewrite the profile and the bullets in different words.';
         const r2 = await fetch(ENDPOINT, {
           method: 'POST',
           headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: cvPrompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hint }] }],
+            contents: [{ role: 'user', parts: [{ text: cvPrompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hint + '\nStart the PROFILE from this sentence of the CV and re-word it: "' + (profileOf(cv).split(/(?<=\.)\s+/)[0] || '').slice(0, 300) + '". Keep every other sentence tied to a line of the CV.' }] }],
             generationConfig: { temperature: 0.6, maxOutputTokens: 2400 }
           })
         });
@@ -153,11 +231,18 @@ export default async function handler(req, res) {
           const sim2 = overlap(t2, cv);
           const p2 = profileOf(t2), p2c = profileOf(cv);
           const prof2 = p2 && p2c ? overlap(p2, p2c) : 0;
-          if (!bad2 && t2.length >= 400 && sim2 <= 0.8 && prof2 <= 0.6) return res.status(200).json({ cv: t2, model: j2.modelVersion || MODEL, retried: true, overlap: Number(sim2.toFixed(2)), profileOverlap: Number(prof2.toFixed(2)) });
+          const v2 = voiceCheck(t2);
+          const c2r = await claimCheck(t2, cv, key);
+          const u2 = c2r.unsupported || [];
+          const unv2 = c2r.skipped;
+          const prof2c = await profileEvidence(p2, cv, key);
+          if (!bad2 && !v2 && !unv2 && prof2c.ok && !u2.length && t2.length >= 400 && sim2 <= 0.8 && prof2 <= 0.6) { if (verifiedCache.size > 200) verifiedCache.clear(); verifiedCache.set(ck, t2); return res.status(200).json({ cv: t2, model: j2.modelVersion || MODEL, retried: true, overlap: Number(sim2.toFixed(2)), profileOverlap: Number(prof2.toFixed(2)), claimsChecked: !c2r.skipped }); }
         }
-        return res.status(422).json({ error: bad ? 'fact check failed on ' + bad : tooSimilar > 0.8 ? 'rewrite was a copy of the CV' : profileCopy > 0.6 ? 'profile was copied from the CV' : 'rewrite too short' });
+        return res.status(422).json({ error: bad ? 'fact check failed on ' + bad : badVoice ? 'third-person voice' : !prof.ok ? 'profile claim without a CV line: ' + String(prof.missing[0] || '').slice(0, 120) : unverified ? 'claims could not be verified' : unsupported.length ? 'unsupported claim: ' + String(unsupported[0].text).slice(0, 120) : tooSimilar > 0.8 ? 'rewrite was a copy of the CV' : profileCopy > 0.6 ? 'profile was copied from the CV' : 'rewrite too short' });
       }
-      return res.status(200).json({ cv: text, model: j.modelVersion || MODEL, overlap: Number(overlap(text, cv).toFixed(2)), profileOverlap: Number(profileCopy.toFixed(2)) });
+      if (verifiedCache.size > 200) verifiedCache.clear();
+      verifiedCache.set(ck, text);
+      return res.status(200).json({ cv: text, model: j.modelVersion || MODEL, overlap: Number(overlap(text, cv).toFixed(2)), profileOverlap: Number(profileCopy.toFixed(2)), claimsChecked: !claims.skipped });
     }
     return res.status(200).json({ letter: text, model: j.modelVersion || MODEL });
   } catch (e) {
