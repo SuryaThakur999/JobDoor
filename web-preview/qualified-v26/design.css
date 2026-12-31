@@ -1,0 +1,154 @@
+/* JobDoor design pass: premium Apple-leaning surface, type and motion.
+   Additive overrides only. No markup, no tabs, no behaviour touched. */
+:root{
+  --jd-ink:#0a0c11; --jd-ink-2:#39404d; --jd-hair:rgba(10,12,17,.075);
+  --jd-tint:rgba(59,91,255,.10);
+  --jd-shadow-1:0 1px 1px rgba(10,12,17,.03),0 2px 6px -2px rgba(10,12,17,.06);
+  --jd-shadow-2:0 1px 2px rgba(10,12,17,.04),0 14px 34px -14px rgba(10,12,17,.20);
+  --jd-shadow-3:0 2px 4px rgba(10,12,17,.05),0 30px 64px -26px rgba(10,12,17,.30);
+  --jd-ease:cubic-bezier(.22,.61,.36,1);
+  --jd-spring:cubic-bezier(.34,1.4,.64,1);
+}
+html{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}
+body{color:var(--jd-ink);letter-spacing:-.004em}
+h1,h2,h3{letter-spacing:-.024em;line-height:1.1}
+h1{font-weight:720}
+h2,h3{font-weight:660}
+p,li,td,th{letter-spacing:-.002em;line-height:1.62}
+/* nothing may run off screen */
+p,li,td,th,h1,h2,h3,button,a,span,strong{overflow-wrap:anywhere;min-width:0}
+
+/* ---------- glass top bar ---------- */
+.dash-top{
+  position:sticky;top:0;z-index:40;
+  background:linear-gradient(180deg,rgba(255,255,255,.86),rgba(255,255,255,.72));
+  -webkit-backdrop-filter:saturate(180%) blur(18px);backdrop-filter:saturate(180%) blur(18px);
+  border-bottom:1px solid var(--jd-hair);
+}
+.dash-top .dash-crumb,.dash-top a{letter-spacing:-.01em}
+
+/* ---------- sidebar ---------- */
+.dash-side{background:linear-gradient(180deg,#f8fafd,#f4f7fc 60%,#f1f5fb);border-right:1px solid var(--jd-hair)}
+.dash-side .nav a{transition:background-color .22s var(--jd-ease),transform .22s var(--jd-ease),box-shadow .22s var(--jd-ease),color .22s var(--jd-ease)}
+.dash-side .nav a:hover:not([aria-current]){background:rgba(255,255,255,.92);transform:translateX(2px);box-shadow:var(--jd-shadow-1)}
+.dash-side .nav a[aria-current]{
+  background:#fff;color:var(--jd-ink);font-weight:620;
+  box-shadow:var(--jd-shadow-1),inset 0 0 0 1px rgba(59,91,255,.18),inset 3px 0 0 0 #3b5bff
+}
+.dark .dash-side .nav a[aria-current]{background:rgba(255,255,255,.14);color:#fff}
+
+/* ---------- cards: hairline + layered depth, lift on hover ---------- */
+.panel,.astryx-card,.door-session,.intake-card{
+  border:1px solid var(--jd-hair);border-radius:20px;background:#fff;
+  box-shadow:var(--jd-shadow-2);
+  transition:box-shadow .38s var(--jd-ease),transform .38s var(--jd-ease),border-color .38s var(--jd-ease)
+}
+.panel:hover,.astryx-card:hover{box-shadow:var(--jd-shadow-3);border-color:rgba(10,12,17,.10)}
+
+/* ---------- hero: glass edge, calmer gradient ---------- */
+.jd-backup-hero{background:none;box-shadow:none}
+/* the real hero card is the dashboard grid */
+.visual-dashboard{position:relative;border-radius:22px;overflow:hidden}
+.visual-dash-grid{
+  position:relative;border-radius:22px;overflow:hidden;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 26px 60px -30px rgba(24,34,86,.55),var(--jd-shadow-2);
+}
+.visual-kicker{letter-spacing:.09em;text-transform:uppercase;font-size:11.5px;font-weight:640;opacity:.92}
+.visual-dash-copy h2,.visual-dash-copy h1{letter-spacing:-.028em}
+
+/* ---------- buttons: iOS 27 style sweep, press, spring ---------- */
+button,.visual-main-cta,.visual-quiet-cta,.door-modes button,.ld-secondary{
+  border-radius:13px;
+  transition:transform .26s var(--jd-spring),box-shadow .26s var(--jd-ease),filter .26s var(--jd-ease),background-color .26s var(--jd-ease),border-color .26s var(--jd-ease);
+  min-height:42px;
+}
+button:not(:disabled):hover{transform:translateY(-1px)}
+button:not(:disabled):active{transform:scale(.978)}
+.visual-main-cta,.door-modes button[aria-pressed="true"].jd-filled,button[type="submit"]{
+  position:relative;overflow:hidden;font-weight:620;
+  box-shadow:0 1px 2px rgba(10,12,17,.16),0 12px 26px -14px rgba(30,48,120,.65)
+}
+.visual-main-cta::after,.door-modes button[aria-pressed="true"].jd-filled::after,button[type="submit"]::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(105deg,transparent 34%,rgba(255,255,255,.42) 48%,transparent 62%);
+  transform:translateX(-130%);transition:transform .8s var(--jd-ease)
+}
+.visual-main-cta:hover::after,.door-modes button[aria-pressed="true"].jd-filled:hover::after,button[type="submit"]:hover::after{transform:translateX(130%)}
+.visual-quiet-cta:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.5)}
+/* segmented mode switch reads as one control */
+.door-modes{
+  gap:6px;padding:6px;border-radius:16px;background:#eef2f9;
+  box-shadow:inset 0 0 0 1px var(--jd-hair)
+}
+.door-modes button{border-radius:11px}
+.door-modes button[aria-pressed="true"]{box-shadow:var(--jd-shadow-1)}
+
+/* ---------- inputs ---------- */
+input,select,textarea{
+  border-radius:12px;
+  transition:box-shadow .22s var(--jd-ease),border-color .22s var(--jd-ease),background-color .22s var(--jd-ease)
+}
+input:hover,select:hover,textarea:hover{border-color:rgba(10,12,17,.22)}
+input:focus-visible,select:focus-visible,textarea:focus-visible{
+  outline:none;border-color:rgba(59,91,255,.6);
+  box-shadow:0 0 0 3.5px rgba(59,91,255,.18)
+}
+:where(button,a,[tabindex]):focus-visible{outline:none;box-shadow:0 0 0 3.5px rgba(59,91,255,.30);border-radius:11px}
+
+/* ---------- numbers and lists ---------- */
+strong,.stat-value{font-variant-numeric:tabular-nums}
+table{border-collapse:separate;border-spacing:0}
+tbody tr{transition:background-color .2s var(--jd-ease)}
+
+/* ---------- motion: one calm rise, staggered once ---------- */
+main{animation:jd-rise .55s var(--jd-ease) both}
+@keyframes jd-rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.intake-grid > *,.visual-dash-grid > *{animation:jd-rise .6s var(--jd-ease) both}
+.intake-grid > *:nth-child(2),.visual-dash-grid > *:nth-child(2){animation-delay:.07s}
+.intake-grid > *:nth-child(3),.visual-dash-grid > *:nth-child(3){animation-delay:.14s}
+
+/* ---------- phone ---------- */
+@media (max-width:760px){
+  body{-webkit-text-size-adjust:100%}
+  .panel,.astryx-card,.door-session{border-radius:18px}
+  .visual-dashboard,.visual-dash-grid{border-radius:18px}
+  button,.visual-main-cta,.visual-quiet-cta{min-height:46px}
+  .door-modes{width:100%}
+  .door-modes button{flex:1 1 auto}
+  h1{letter-spacing:-.02em}
+}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.001ms !important;animation-delay:0ms !important;animation-iteration-count:1 !important;transition-duration:.001ms !important;scroll-behavior:auto !important}
+}
+
+/* ---------- second pass: page wash, hero depth, quiet chrome ---------- */
+body{
+  background:
+    radial-gradient(140% 90% at 78% -10%,rgba(93,120,255,.10),transparent 60%),
+    radial-gradient(120% 80% at 0% 0%,rgba(120,90,255,.07),transparent 55%),
+    linear-gradient(180deg,#f8fafd 0%,#f4f7fc 40%,#f2f5fb 100%);
+  background-attachment:fixed;
+}
+.dash-top{padding-top:2px;padding-bottom:2px}
+.dash-top .dash-crumb strong,.dash-top .dash-crumb b{font-weight:640}
+.visual-dash-grid{
+  background-image:
+    radial-gradient(90% 120% at 88% 6%,rgba(140,120,255,.26),transparent 55%),
+    radial-gradient(70% 100% at 8% 100%,rgba(38,62,140,.45),transparent 60%),
+    linear-gradient(155deg,#141c3a 0%,#1b2450 46%,#232c5c 100%);
+}
+.visual-dash-copy p{color:rgba(255,255,255,.82);max-width:34ch}
+/* quiet secondary chrome: white pill instead of a bare outline */
+button.secondary,.intake-secondary,.door-session button,.dash-top button.secondary{
+  background:#fff;border:1px solid var(--jd-hair);box-shadow:var(--jd-shadow-1);color:var(--jd-ink)
+}
+button.secondary:hover,.intake-secondary:hover{box-shadow:var(--jd-shadow-2);border-color:rgba(10,12,17,.14)}
+/* card headers get a hairline, the way Apple's panels do */
+.panel > h2:first-child,.astryx-card > h2:first-child{
+  padding-bottom:12px;margin-bottom:14px;border-bottom:1px solid var(--jd-hair)
+}
+/* list rows */
+tbody tr:hover,.list-row:hover{background:rgba(59,91,255,.045)}
+/* keep the decorative hero art from fighting the copy */
+.visual-dash-art{opacity:.96}
+.visual-dash-grid{padding:8px 4px}
