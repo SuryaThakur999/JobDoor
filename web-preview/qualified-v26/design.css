@@ -110,6 +110,8 @@ main{animation:jd-rise .55s var(--jd-ease) both}
 /* ---------- phone ---------- */
 @media (max-width:760px){
   body{-webkit-text-size-adjust:100%}
+  .visual-actions{display:flex;flex-direction:column;align-items:stretch;gap:10px}
+  .visual-actions > button{width:100%;justify-content:center}
   .panel,.astryx-card,.door-session{border-radius:18px}
   .visual-dashboard,.visual-dash-grid{border-radius:18px}
   button,.visual-main-cta,.visual-quiet-cta{min-height:46px}
@@ -137,7 +139,7 @@ body{
     radial-gradient(70% 100% at 8% 100%,rgba(38,62,140,.45),transparent 60%),
     linear-gradient(155deg,#141c3a 0%,#1b2450 46%,#232c5c 100%);
 }
-.visual-dash-copy p{color:rgba(255,255,255,.82);max-width:34ch}
+.visual-dash-copy p{color:rgba(255,255,255,.82);max-width:46ch}
 /* quiet secondary chrome: white pill instead of a bare outline */
 button.secondary,.intake-secondary,.door-session button,.dash-top button.secondary{
   background:#fff;border:1px solid var(--jd-hair);box-shadow:var(--jd-shadow-1);color:var(--jd-ink)
@@ -151,4 +153,3 @@ button.secondary:hover,.intake-secondary:hover{box-shadow:var(--jd-shadow-2);bor
 tbody tr:hover,.list-row:hover{background:rgba(59,91,255,.045)}
 /* keep the decorative hero art from fighting the copy */
 .visual-dash-art{opacity:.96}
-.visual-dash-grid{padding:8px 4px}
