@@ -89,6 +89,7 @@ Rules, all mandatory:
 - Name the role and company, then two or three concrete overlaps between the ad's duties and the CV's evidence, each tied to a specific thing the CV says.
 - Write in the language of the ad.
 - End with one sentence offering to discuss, then "Best regards" and the candidate's name as the CV writes it.
+- Write in the first person, as the candidate: "I", "my", "me". Never refer to yourself by name in the body; the name appears only in the header and after the closing. Never use he, she, his, her or "the candidate".
 JOB TITLE: ${jobTitle}
 COMPANY: ${company}
 JOB AD:
@@ -158,16 +159,27 @@ function longestRun(a, b) {
   }
   return best;
 }
-function profileIsLifted(outProfile, cvProfile) {
-  if (!outProfile || !cvProfile) return false;
-  const ratio = overlap(outProfile, cvProfile);
-  const run = longestRun(outProfile, cvProfile);
-  return run >= 14 || ratio > 0.92;
+// A tailored profile is built from the user's own words, so overlap with their own
+// CV profile is expected and not a fault. What must not happen is lifting the ad's
+// language as if it were the applicant's own history.
+function profileIsLifted(outProfile, adText) {
+  if (!outProfile || !adText) return false;
+  const ratio = overlap(outProfile, adText);
+  const run = longestRun(outProfile, adText);
+  return run >= 12 || ratio > 0.85;
 }
 
 function profileOf(text) {
   const m = /(?:^|\n)[\s\-–—•*#=_]*(?:PROFILE|PROFIL|SUMMARY|PROFILBESCHREIBUNG)[\s\-–—•*#=_:]*\n([\s\S]{40,1500}?)(?=\n[\s\-–—•*#=_]*(?:CORE SKILLS|SKILLS|KENNTNISSE|PROFESSIONAL EXPERIENCE|BERUFSERFAHRUNG|EXPERIENCE|EDUCATION|AUSBILDUNG)\b)/i.exec(String(text || ''));
   return m ? m[1] : '';
+}
+// Letters are written as the candidate. A model that switches to "Surya applies for..."
+// reads like a reference, not an application, so it is treated as a voice failure.
+function letterVoice(out) {
+  const t = String(out || '');
+  if (/\b(?:he|she|his|her|him)\b|\bthe (?:candidate|applicant)\b/i.test(t)) return 'third-person pronouns';
+  const m = /\b([A-ZÄÖÜ][a-zäöüß]+(?:\s+[A-ZÄÖÜ][a-zäöüß]+){1,2})\s+(?:applies|is|has|brings|offers|holds|works|writes|would)\b/.exec(t);
+  return m ? m[0] : '';
 }
 function voiceCheck(out) {
   const bad = /\b(?:this (?:candidate|professional|marketer|individual|person|applicant)|the (?:candidate|ideal candidate)|our client)\b/i.exec(out);
@@ -341,8 +353,13 @@ function panelReview(out, cv, ad, title = '', company = '') {
 
   // the automated screen
   const heads = ['PROFILE', 'CORE SKILLS', 'PROFESSIONAL EXPERIENCE', 'EDUCATION'].filter(h => out.includes(h));
-  const jobs = lines.filter(l => /—.*\(\d{4}.*\d{4}\)/.test(l));
-  score += award('screen', 'structure', 12, heads.length === 4 && jobs.length >= 2, `${heads.length}/4 headings, ${jobs.length} dated roles`);
+  // Two layouts are common: "Company — Role (2024 - 2026)" on one line, or the
+  // employer on one line and a date range on its own line. Both are real CVs.
+  const inlineJobs = lines.filter(l => /—.*\(\d{4}.*\d{4}\)/.test(l));
+  const dateLine = l => l.length <= 60 && /\b(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+)?(?:19|20)\d{2}\s*(?:[-–—]|bis|to)\s*(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+)?(?:(?:19|20)\d{2}|present|heute|now|aktuell|current)\b/i.test(l);
+  const standaloneDates = lines.filter(dateLine);
+  const jobCount = Math.max(inlineJobs.length, standaloneDates.length);
+  score += award('screen', 'structure', 12, heads.length === 4 && jobCount >= 2, `${heads.length}/4 headings, ${jobCount} dated roles`);
   const head6 = nonEmpty.slice(0, 6).join(' ');
   score += award('screen', 'contact line', 6, /@|\+\d|linkedin|github|\bwww\.|https?:/.test(head6), 'no email, phone or link in the first lines');
   score += award('screen', 'length', 6, out.length >= 900 && out.length <= 2600, `${out.length} characters`);
@@ -358,7 +375,9 @@ function panelReview(out, cv, ad, title = '', company = '') {
   const topThird = nonEmpty.slice(0, 15).join(' ').toLowerCase();
   const topTerms = supported.filter(t => topThird.includes(t));
   score += award('manager', 'top third answers the ad', 10, topTerms.length >= 2, `${topTerms.length} ad terms in the first 15 lines`);
-  const roleBlocks = String(out).split(/\n(?=[A-ZÄÖÜ][^\n]{2,60}\s*[—–]\s*[^\n]*\(\d{4})/).slice(1);
+  const roleBlocks = inlineJobs.length
+    ? String(out).split(/\n(?=[A-ZÄÖÜ][^\n]{2,60}\s*[—–]\s*[^\n]*\(\d{4})/).slice(1)
+    : (() => { const parts = []; let cur = null; for (const l of lines) { if (dateLine(l)) { if (cur && cur.length) parts.push(cur.join('\n')); cur = []; } else if (cur) cur.push(l); } if (cur && cur.length) parts.push(cur.join('\n')); return parts; })();
   const rolesWithNumber = roleBlocks.filter(b => (b.split('\n').filter(l => /^\s*[-•]/.test(l))).some(l => num.test(l)));
   score += award('manager', 'every role shows a result', 12, roleBlocks.length > 0 && rolesWithNumber.length === roleBlocks.length, `${rolesWithNumber.length}/${roleBlocks.length} roles carry a number`);
 
@@ -426,7 +445,7 @@ export default async function handler(req, res) {
         const similar = overlap(candidate, cv);
         const pOut = profileOf(candidate), pCv = profileOf(cv);
         const pCopy = pOut && pCv ? overlap(pOut, pCv) : 0;
-        const lifted = profileIsLifted(pOut, pCv);
+        const lifted = profileIsLifted(pOut, ad);
         const voice = voiceCheck(candidate);
         let claims2 = await claimCheck(candidate, cv, key, jobTitle);
         if (claims2.skipped) { await new Promise(z => setTimeout(z, 800)); claims2 = await claimCheck(candidate, cv, key, jobTitle); }
@@ -445,7 +464,7 @@ export default async function handler(req, res) {
         if (!prof2.ok) diagnosis.push({ role: 'manager', item: 'profile evidence', note: (prof2.missing || []).slice(0, 3).join(' | ') });
         if (candidate.length < 400) diagnosis.push({ role: 'screen', item: 'too short', note: candidate.length + ' characters' });
         if (similar > 0.8) diagnosis.push({ role: 'applicant', item: 'copy of the CV', note: 'overlap ' + similar.toFixed(2) });
-        if (lifted) diagnosis.push({ role: 'applicant', item: 'profile copied', note: 'profile repeats the CV wording' });
+        if (lifted) diagnosis.push({ role: 'applicant', item: 'profile copied', note: 'profile reuses the ad wording' });
         for (const u of unsup.slice(0, 3)) diagnosis.push({ role: 'manager', item: 'unsupported claim', note: String(u.text).slice(0, 160) });
         for (const f of panel2.fails) diagnosis.push({ role: f.role, item: f.item, note: f.note });
         const ok = !bad && !voice && !claims2.skipped && prof2.ok && candidate.length >= 400 && similar <= 0.8 && !lifted && !unsup.length && panel2.score >= panel2.threshold;
@@ -482,7 +501,7 @@ export default async function handler(req, res) {
       });
     }
     const badL = factCheck(text, cv, ad, jobTitle, company);
-    const voiceL = voiceCheck(text);
+    const voiceL = voiceCheck(text) || letterVoice(text);
     const claimsL = await claimCheck(text, cv, key, jobTitle);
     const unsupL = claimsL.unsupported || [];
     if (badL || voiceL || claimsL.skipped || unsupL.length) {
@@ -491,7 +510,7 @@ export default async function handler(req, res) {
       const t2l = g2l.ok ? g2l.text : '';
       if (t2l) {
         const bad2l = factCheck(t2l, cv, ad, jobTitle, company);
-        const voice2l = voiceCheck(t2l);
+        const voice2l = voiceCheck(t2l) || letterVoice(t2l);
         const claims2l = await claimCheck(t2l, cv, key, jobTitle);
         if (!bad2l && !voice2l && !claims2l.skipped && !(claims2l.unsupported || []).length) return res.status(200).json({ letter: t2l, model: g2l.model || MODEL, retried: true, claimsChecked: true });
       }
