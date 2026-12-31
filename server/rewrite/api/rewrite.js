@@ -84,6 +84,8 @@ Rules, all mandatory:
 - Use only employers, dates, titles, tools, metrics and achievements that the CV states. Never invent a number, employer, tool or result. If the CV has no relevant example, say less rather than adding one.
 - Do not mention the model, the app, or that this was generated.
 - 140 to 190 words. Plain, direct sentences. No clichés ("passionate", "dynamic", "leverage"), no bullet points, no headings.
+- Never use list connectives: no "Furthermore", "Moreover", "Additionally", "Finally", "Firstly", "Secondly", "In conclusion". Join ideas with ordinary sentences instead.
+- Never repeat a paragraph frame. Each paragraph opens differently, and never use the same "This ... your ..." sentence shape twice.
 - Name the role and company, then two or three concrete overlaps between the ad's duties and the CV's evidence, each tied to a specific thing the CV says.
 - Write in the language of the ad.
 - End with one sentence offering to discuss, then "Best regards" and the candidate's name as the CV writes it.
@@ -104,6 +106,7 @@ Rules, all mandatory:
 - Every employer, job title, date, degree, tool, metric and achievement must come from the CV below, unchanged in substance. Never invent an employer, a number, a date, a tool or a result. Never merge two roles. Never drop a role.
 - Keep the same section order as the CV: name and contact line, PROFILE, CORE SKILLS, PROFESSIONAL EXPERIENCE, SELECTED PROJECTS, EDUCATION, CERTIFICATIONS & LANGUAGES (skip a section only if the CV has none).
 - Write the PROFILE from scratch as two or three sentences that name what this job needs and connect it to evidence the CV states. Do not reuse the CV's existing profile sentence, and do not paraphrase it clause by clause.
+- Make the PROFILE sentences open differently. Never start two of them with the same verb or the same shape, and do not turn the first one into a three-item list.
 - In CORE SKILLS keep the same categories but order each line so the skills this ad asks for come first. Do not add a skill the CV does not list.
 - For every role keep the company line, the role line and the dates exactly as the CV writes them. Rewrite the bullets: at most four per role, most relevant to this ad first, each one sentence, starting with a verb, keeping the same facts and the same numbers.
 - Rewrite every sentence in your own words. Do not copy a sentence from the CV verbatim, except the company line, the role line, the dates, the contact line and the section headings.
@@ -287,8 +290,8 @@ ${cv}`;
   if (!seen) return { ok: false, missing: ['checker returned no lines'] };
   return { ok: missing.length === 0, missing };
 }
-function factCheck(out, cv, ad, title = '') {
-  const titleFlat = String(title || '').toLowerCase();
+function factCheck(out, cv, ad, title = '', company = '') {
+  const titleFlat = (String(title || '') + ' ' + String(company || '')).toLowerCase();
   const adFlat = String(ad || '').replace(/\s+/g, ' ');
   const cvFlat = cv.replace(/\s+/g, ' ');
   const cvNoHyphen = cvFlat.toLowerCase().replace(/-/g, '');
@@ -355,7 +358,7 @@ export default async function handler(req, res) {
     const text = g.text;
     const j = { modelVersion: g.model };
     if (kind === 'cv') {
-      const bad = factCheck(text, cv, ad, jobTitle);
+      const bad = factCheck(text, cv, ad, jobTitle, company);
       const tooSimilar = overlap(text, cv);
       const profOut = profileOf(text), profCv = profileOf(cv);
       const profileCopy = profOut && profCv ? overlap(profOut, profCv) : 0;
@@ -369,13 +372,19 @@ export default async function handler(req, res) {
       let prof = await profileEvidence(profOut, cv, key);
       if (prof.unavailable) { await new Promise(z => setTimeout(z, 800)); prof = await profileEvidence(profOut, cv, key); }
       if (prof.unavailable) return res.status(503).json({ code: 'writer_unavailable', error: 'The AI writer is unavailable right now. Everything else still works: your CV, the matches and the standard letter.' });
+      // A profile sentence the checker could not tie to one exact line is still
+      // acceptable when it introduces no new fact. Judge the fact, not the wording.
+      if (!prof.ok && Array.isArray(prof.missing) && prof.missing.length) {
+        const realMissing = prof.missing.filter(m => introducesNewFact(m, cv, jobTitle + ' ' + company));
+        prof = realMissing.length ? { ok: false, missing: realMissing } : { ok: true, missing: [] };
+      }
       if (bad || badVoice || unverified || !prof.ok || text.length < 400 || tooSimilar > 0.8 || profileLifted || unsupported.length) {
         const hint = !prof.ok ? 'These PROFILE sentences are not supported by a line of the CV, so remove them or replace them with a statement the CV supports: ' + prof.missing.slice(0, 4).map(x => '"' + x + '"').join(' | ') + '.' : unverified ? 'The checker could not verify your claims. Keep every statement to a fact the CV states in a single line.' : bad ? 'Your previous answer failed this check: it used "' + bad + '", which is not in the CV. Use only wording and facts from the CV.' : badVoice ? 'Your previous answer wrote about "this candidate" or "the candidate". Write in the CV\'s own voice, never in the third person.' : unsupported.length ? 'These sentences are not supported by the CV, so remove or rewrite them: ' + unsupported.slice(0, 6).map(x => '"' + String(x.text).slice(0, 160) + '"').join(' | ') + '. Every statement must trace to a line of the CV.' : profileLifted ? 'Your previous PROFILE paragraph copied the CV almost word for word. Write the PROFILE as two or three new sentences of your own that answer this ad, using only facts the CV states.' : 'Your previous answer copied the CV too closely. Rewrite the profile and the bullets in different words.';
         for (const temp of [0.6, 0.85]) {
         const g2 = await chat(cvPrompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hint + '\nStart the PROFILE from this sentence of the CV and re-word it: "' + (profileOf(cv).split(/(?<=\.)\s+/)[0] || '').slice(0, 300) + '". Keep every other sentence tied to a line of the CV.', { temperature: temp, maxTokens: 2400 });
         const t2 = g2.ok ? g2.text : '';
         if (t2) {
-          const bad2 = factCheck(t2, cv, ad, jobTitle);
+          const bad2 = factCheck(t2, cv, ad, jobTitle, company);
           const sim2 = overlap(t2, cv);
           const p2 = profileOf(t2), p2c = profileOf(cv);
           const prof2 = p2 && p2c ? overlap(p2, p2c) : 0;
@@ -394,7 +403,7 @@ export default async function handler(req, res) {
       verifiedCache.set(ck, text);
       return res.status(200).json({ cv: text, model: j.modelVersion || MODEL, overlap: Number(overlap(text, cv).toFixed(2)), profileOverlap: Number(profileCopy.toFixed(2)), claimsChecked: !claims.skipped });
     }
-    const badL = factCheck(text, cv, ad, jobTitle);
+    const badL = factCheck(text, cv, ad, jobTitle, company);
     const voiceL = voiceCheck(text);
     const claimsL = await claimCheck(text, cv, key, jobTitle);
     const unsupL = claimsL.unsupported || [];
@@ -403,7 +412,7 @@ export default async function handler(req, res) {
       const g2l = await chat(prompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hintL + ' Every sentence must trace to a line of the CV.', { temperature: 0.5, maxTokens: 900 });
       const t2l = g2l.ok ? g2l.text : '';
       if (t2l) {
-        const bad2l = factCheck(t2l, cv, ad, jobTitle);
+        const bad2l = factCheck(t2l, cv, ad, jobTitle, company);
         const voice2l = voiceCheck(t2l);
         const claims2l = await claimCheck(t2l, cv, key, jobTitle);
         if (!bad2l && !voice2l && !claims2l.skipped && !(claims2l.unsupported || []).length) return res.status(200).json({ letter: t2l, model: g2l.model || MODEL, retried: true, claimsChecked: true });
