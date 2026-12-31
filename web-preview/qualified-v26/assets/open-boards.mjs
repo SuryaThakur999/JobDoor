@@ -164,9 +164,10 @@ const SNAP_TTL=6*3600*1000;
 const snapPending=new Map();
 let liveRead=null,liveReadAt=0;
 function snapshotFor(id){
+  if(!id)return Promise.resolve(null);
   if(!snapPending.has(id))snapPending.set(id,(async()=>{
     try{
-      const r=await fetch(`${globalThis.__jobdoorSnapBase||'./assets/snap'}/${id}.json`,{cache:'no-cache'});
+      const r=await fetch(`${globalThis.__jobdoorSnapBase||'https://raw.githubusercontent.com/SuryaThakur999/JobDoor/snapshots'}/${id}.json`,{cache:'no-cache'});
       if(!r.ok)return null;
       const s=await r.json();
       if(!s||!s.at||Date.now()-Date.parse(s.at)>SNAP_TTL)return null;
