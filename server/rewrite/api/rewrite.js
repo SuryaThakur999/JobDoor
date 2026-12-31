@@ -419,53 +419,67 @@ export default async function handler(req, res) {
     const text = g.text;
     const j = { modelVersion: g.model };
     if (kind === 'cv') {
-      const bad = factCheck(text, cv, ad, jobTitle, company);
-      const tooSimilar = overlap(text, cv);
-      const profOut = profileOf(text), profCv = profileOf(cv);
-      const profileCopy = profOut && profCv ? overlap(profOut, profCv) : 0;
-      const profileLifted = profileIsLifted(profOut, profCv);
-      const badVoice = voiceCheck(text);
-      let claims = await claimCheck(text, cv, key, jobTitle);
-      if (claims.skipped) { await new Promise(z => setTimeout(z, 800)); claims = await claimCheck(text, cv, key, jobTitle); }
-      if (claims.skipped) return res.status(503).json({ code: 'writer_unavailable', error: 'The AI writer is unavailable right now. Everything else still works: your CV, the matches and the standard letter.' });
-      const unsupported = claims.unsupported || [];
-      const unverified = claims.skipped;
-      let prof = await profileEvidence(profOut, cv, key);
-      if (prof.unavailable) { await new Promise(z => setTimeout(z, 800)); prof = await profileEvidence(profOut, cv, key); }
-      if (prof.unavailable) return res.status(503).json({ code: 'writer_unavailable', error: 'The AI writer is unavailable right now. Everything else still works: your CV, the matches and the standard letter.' });
-      // A profile sentence the checker could not tie to one exact line is still
-      // acceptable when it introduces no new fact. Judge the fact, not the wording.
-      if (!prof.ok && Array.isArray(prof.missing) && prof.missing.length) {
-        const realMissing = prof.missing.filter(m => introducesNewFact(m, cv, jobTitle + ' ' + company));
-        prof = realMissing.length ? { ok: false, missing: realMissing } : { ok: true, missing: [] };
-      }
-      const panel = panelReview(text, cv, ad, jobTitle, company);
-      const panelFailed = panel.score < panel.threshold;
-      if (bad || badVoice || unverified || !prof.ok || text.length < 400 || tooSimilar > 0.8 || profileLifted || unsupported.length || panelFailed) {
-        const hint = !prof.ok ? 'These PROFILE sentences are not supported by a line of the CV, so remove them or replace them with a statement the CV supports: ' + prof.missing.slice(0, 4).map(x => '"' + x + '"').join(' | ') + '.' : unverified ? 'The checker could not verify your claims. Keep every statement to a fact the CV states in a single line.' : bad ? 'Your previous answer failed this check: it used "' + bad + '", which is not in the CV. Use only wording and facts from the CV.' : badVoice ? 'Your previous answer wrote about "this candidate" or "the candidate". Write in the CV\'s own voice, never in the third person.' : unsupported.length ? 'These sentences are not supported by the CV, so remove or rewrite them: ' + unsupported.slice(0, 6).map(x => '"' + String(x.text).slice(0, 160) + '"').join(' | ') + '. Every statement must trace to a line of the CV.' : profileLifted ? 'Your previous PROFILE paragraph copied the CV almost word for word. Write the PROFILE as two or three new sentences of your own that answer this ad, using only facts the CV states.' : panelFailed ? 'A hiring panel read your answer and would not pass it (' + panel.score + '/100). Fix these without inventing anything: ' + panel.fails.map(f => f.item + ' (' + f.note + ')').join('; ') + '.' : 'Your previous answer copied the CV too closely. Rewrite the profile and the bullets in different words.';
-        for (const temp of [0.6, 0.85]) {
-        const g2 = await chat(cvPrompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hint + '\nStart the PROFILE from this sentence of the CV and re-word it: "' + (profileOf(cv).split(/(?<=\.)\s+/)[0] || '').slice(0, 300) + '". Keep every other sentence tied to a line of the CV.', { temperature: temp, maxTokens: 2400 });
-        const t2 = g2.ok ? g2.text : '';
-        if (t2) {
-          const bad2 = factCheck(t2, cv, ad, jobTitle, company);
-          const sim2 = overlap(t2, cv);
-          const p2 = profileOf(t2), p2c = profileOf(cv);
-          const prof2 = p2 && p2c ? overlap(p2, p2c) : 0;
-          const lifted2 = profileIsLifted(p2, p2c);
-          const v2 = voiceCheck(t2);
-          const c2r = await claimCheck(t2, cv, key, jobTitle);
-          const u2 = c2r.unsupported || [];
-          const unv2 = c2r.skipped;
-          const prof2c = await profileEvidence(p2, cv, key);
-          const panel2 = panelReview(t2, cv, ad, jobTitle, company);
-          if (!bad2 && !v2 && !unv2 && prof2c.ok && !u2.length && t2.length >= 400 && sim2 <= 0.8 && !lifted2 && panel2.score >= panel2.threshold) { if (verifiedCache.size > 200) verifiedCache.clear(); verifiedCache.set(ck, t2); return res.status(200).json({ cv: t2, panel: panel2.score, model: g2.model || MODEL, retried: true, overlap: Number(sim2.toFixed(2)), profileOverlap: Number(prof2.toFixed(2)), claimsChecked: !c2r.skipped }); }
+      // One review function, used on every attempt, so a rewrite is judged the
+      // same way the first time and the fifth.
+      const evaluate = async (candidate) => {
+        const bad = factCheck(candidate, cv, ad, jobTitle, company);
+        const similar = overlap(candidate, cv);
+        const pOut = profileOf(candidate), pCv = profileOf(cv);
+        const pCopy = pOut && pCv ? overlap(pOut, pCv) : 0;
+        const lifted = profileIsLifted(pOut, pCv);
+        const voice = voiceCheck(candidate);
+        let claims2 = await claimCheck(candidate, cv, key, jobTitle);
+        if (claims2.skipped) { await new Promise(z => setTimeout(z, 800)); claims2 = await claimCheck(candidate, cv, key, jobTitle); }
+        const unsup = claims2.unsupported || [];
+        let prof2 = await profileEvidence(pOut, cv, key);
+        if (prof2.unavailable) { await new Promise(z => setTimeout(z, 800)); prof2 = await profileEvidence(pOut, cv, key); }
+        if (!prof2.ok && Array.isArray(prof2.missing) && prof2.missing.length) {
+          const realMissing = prof2.missing.filter(m => introducesNewFact(m, cv, jobTitle + ' ' + company));
+          prof2 = realMissing.length ? { ok: false, missing: realMissing } : { ok: true, missing: [] };
         }
+        const panel2 = panelReview(candidate, cv, ad, jobTitle, company);
+        const diagnosis = [];
+        if (bad) diagnosis.push({ role: 'screen', item: 'fact check', note: bad });
+        if (voice) diagnosis.push({ role: 'panel', item: 'own voice', note: voice });
+        if (claims2.skipped) diagnosis.push({ role: 'checker', item: 'claims', note: 'checker unavailable' });
+        if (!prof2.ok) diagnosis.push({ role: 'manager', item: 'profile evidence', note: (prof2.missing || []).slice(0, 3).join(' | ') });
+        if (candidate.length < 400) diagnosis.push({ role: 'screen', item: 'too short', note: candidate.length + ' characters' });
+        if (similar > 0.8) diagnosis.push({ role: 'applicant', item: 'copy of the CV', note: 'overlap ' + similar.toFixed(2) });
+        if (lifted) diagnosis.push({ role: 'applicant', item: 'profile copied', note: 'profile repeats the CV wording' });
+        for (const u of unsup.slice(0, 3)) diagnosis.push({ role: 'manager', item: 'unsupported claim', note: String(u.text).slice(0, 160) });
+        for (const f of panel2.fails) diagnosis.push({ role: f.role, item: f.item, note: f.note });
+        const ok = !bad && !voice && !claims2.skipped && prof2.ok && candidate.length >= 400 && similar <= 0.8 && !lifted && !unsup.length && panel2.score >= panel2.threshold;
+        return { ok, diagnosis, score: panel2.score, panel: panel2, overlap: similar, profileOverlap: pCopy, claimsChecked: !claims2.skipped, unavailable: prof2.unavailable || claims2.skipped };
+      };
+      const hintFor = (diagnosis) => diagnosis.length
+        ? 'A hiring panel read your answer and would not pass it. Fix every one of these, inventing nothing: ' + diagnosis.slice(0, 6).map(d => d.item + ' (' + d.note + ')').join('; ') + '.'
+        : '';
+      const attempts = [];
+      const started = Date.now();
+      let candidate = text;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const ev = await evaluate(candidate);
+        attempts.push({ attempt: attempt + 1, score: ev.score, ok: ev.ok, diagnosis: ev.diagnosis });
+        if (ev.unavailable) return res.status(503).json({ code: 'writer_unavailable', error: 'The AI writer is unavailable right now. Everything else still works: your CV, the matches and the standard letter.' });
+        if (ev.ok) {
+          if (verifiedCache.size > 200) verifiedCache.clear();
+          verifiedCache.set(ck, candidate);
+          return res.status(200).json({ cv: candidate, panel: ev.score, attempts: attempt + 1, firstScore: attempts[0].score, model: g.model || MODEL, overlap: Number(ev.overlap.toFixed(2)), profileOverlap: Number(ev.profileOverlap.toFixed(2)), claimsChecked: ev.claimsChecked });
         }
-        return res.status(422).json({ error: bad ? 'fact check failed on ' + bad : badVoice ? 'third-person voice' : !prof.ok ? 'profile claim without a CV line: ' + String(prof.missing[0] || '').slice(0, 120) : unverified ? 'claims could not be verified' : unsupported.length ? 'unsupported claim: ' + String(unsupported[0].text).slice(0, 120) : tooSimilar > 0.8 ? 'rewrite was a copy of the CV' : profileLifted ? 'profile was copied from the CV' : panelFailed ? 'panel score ' + panel.score + '/100: ' + panel.fails.map(f => f.item).slice(0, 3).join(', ') : 'rewrite too short' });
+        const hint = hintFor(ev.diagnosis);
+        if (!hint || Date.now() - started > 42000) break;
+        const g2 = await chat(cvPrompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hint + '\nStart the PROFILE from this sentence of the CV and re-word it: "' + (profileOf(cv).split(/(?<=\.)\s+/)[0] || '').slice(0, 300) + '". Keep every other sentence tied to a line of the CV.', { temperature: attempt === 0 ? 0.6 : 0.85, maxTokens: 2400 });
+        if (!g2.ok) break;
+        candidate = g2.text;
       }
-      if (verifiedCache.size > 200) verifiedCache.clear();
-      verifiedCache.set(ck, text);
-      return res.status(200).json({ cv: text, panel: panel.score, model: j.modelVersion || MODEL, overlap: Number(overlap(text, cv).toFixed(2)), profileOverlap: Number(profileCopy.toFixed(2)), claimsChecked: !claims.skipped });
+      const last = attempts[attempts.length - 1] || { score: 0, diagnosis: [] };
+      return res.status(422).json({
+        code: 'panel_below_pass',
+        error: 'No version reached the panel pass mark. Best score ' + Math.max(...attempts.map(a => a.score)) + '/100 after ' + attempts.length + ' attempt(s).',
+        panel: last.score,
+        attempts: attempts.map(a => ({ attempt: a.attempt, score: a.score })),
+        diagnosis: last.diagnosis.slice(0, 6)
+      });
     }
     const badL = factCheck(text, cv, ad, jobTitle, company);
     const voiceL = voiceCheck(text);

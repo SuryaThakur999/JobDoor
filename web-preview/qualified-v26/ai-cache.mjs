@@ -79,6 +79,8 @@ if (typeof document !== 'undefined') {
   new MutationObserver(() => showPdfLetter()).observe(document.documentElement, { childList: true, subtree: true });
 }
 
+
+
 const original = window.fetch.bind(window);
 window.fetch = async function (input, init) {
   const url = typeof input === 'string' ? input : (input && input.url) || '';
