@@ -339,9 +339,12 @@ function factCheck(out, cv, ad, title = '', company = '') {
       // A word the job title uses, or one the ad itself writes in lowercase, is an
       // ordinary word rather than the name of a person or company.
       const inTitle = titleFlat.includes(key);
-      const wordInAd = new RegExp('(^|[^A-Za-zÄÖÜäöüß])' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-zÄÖÜäöüß])', 'i').test(adFlat);
-      // "Google Ads" in the ad, "Google" capitalised in the letter: a tool, not a person.
-      // Only a word the ad writes capitalised everywhere can be a name worth flagging.
+      const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // Any whole word the ad uses, in any case, is the ad's own vocabulary: a tool,
+      // a channel, the employer itself. Rejecting those produced false failures on
+      // real letters ("Google Analytics", "Umgang"). Names the ad never mentions, and
+      // the CV never mentions, still fall through to the claim checker.
+      const wordInAd = new RegExp('(^|[^A-Za-zÄÖÜäöüß])' + esc + '(?![A-Za-zÄÖÜäöüß])', 'i').test(adFlat);
       if (!inCv && !inTitle && !wordInAd) return 'name from the ad ' + w;
     }
   }
