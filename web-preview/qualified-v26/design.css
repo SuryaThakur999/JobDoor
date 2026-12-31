@@ -21,7 +21,7 @@ p,li,td,th,h1,h2,h3,button,a,span,strong{overflow-wrap:anywhere;min-width:0}
 /* ---------- glass top bar ---------- */
 .dash-top{
   position:sticky;top:0;z-index:40;
-  background:linear-gradient(180deg,rgba(255,255,255,.86),rgba(255,255,255,.72));
+  background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(255,255,255,.86));
   -webkit-backdrop-filter:saturate(180%) blur(18px);backdrop-filter:saturate(180%) blur(18px);
   border-bottom:1px solid var(--jd-hair);
 }
