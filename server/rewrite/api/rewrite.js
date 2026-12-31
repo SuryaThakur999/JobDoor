@@ -18,6 +18,66 @@ function gate(ip) {
   r.n++; hits.set(ip, r); dayCount++;
   return null;
 }
+
+const GROQ_MODELS = [process.env.GROQ_MODEL, 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'].filter(Boolean);
+async function geminiChat(text, { temperature = 0.3, maxTokens = 900 } = {}) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) return { ok: false, status: 429, error: 'no gemini key', provider: 'gemini' };
+  try {
+    const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text }] }], generationConfig: { temperature, maxOutputTokens: maxTokens } }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return { ok: false, status: r.status, error: (j.error && j.error.message) || 'model error', provider: 'gemini' };
+    const out = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).filter(p => p.text).map(p => p.text).join('').trim();
+    if (!out) return { ok: false, status: 502, error: 'empty answer', provider: 'gemini' };
+    return { ok: true, text: out, model: j.modelVersion || MODEL, provider: 'gemini' };
+  } catch (e) {
+    return { ok: false, status: 502, error: 'gemini unreachable', provider: 'gemini' };
+  }
+}
+async function groqChat(text, { temperature = 0.3, maxTokens = 900 } = {}) {
+  const groq = process.env.GROQ_API_KEY;
+  if (!groq) return { ok: false, status: 429, error: 'no groq key', provider: 'groq' };
+  let lastErr = 'model error', lastStatus = 502;
+  try {
+    for (const model of GROQ_MODELS) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + groq, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model, messages: [{ role: 'user', content: text }], temperature,
+            max_tokens: Math.max(maxTokens, 2400),
+            ...(model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}) })
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok) {
+          const out = ((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '').trim();
+          if (out) return { ok: true, text: out, model: j.model || model, provider: 'groq' };
+          lastErr = 'empty answer'; lastStatus = 502; break;
+        }
+        lastErr = (j && j.error && j.error.message) || 'model error'; lastStatus = r.status;
+        if (r.status === 429) return { ok: false, status: 429, error: 'groq busy: ' + lastErr, provider: 'groq' };
+        if (r.status >= 500 && attempt === 0) { await new Promise(z => setTimeout(z, 1200)); continue; }
+        break;
+      }
+      if (!/model/i.test(lastErr)) break;
+    }
+    return { ok: false, status: 502, error: lastErr, provider: 'groq' };
+  } catch (e) {
+    return { ok: false, status: 502, error: 'groq unreachable', provider: 'groq' };
+  }
+}
+// Gemini first, Groq when Gemini is out of budget or down. Either provider alone
+// still works, which is what the previous version got wrong.
+async function chat(text, opts = {}) {
+  const g = await geminiChat(text, opts);
+  if (g.ok) return g;
+  const q = await groqChat(text, opts);
+  if (q.ok) return q;
+  if (g.status === 500) return g;
+  return q.status === 429 && g.status !== 429 ? { ...q, status: 502 } : (q.status === 429 ? q : g);
+}
+
 function prompt(jobTitle, company, ad, cv) {
   return `You write one cover letter for one job, using only facts that appear in the CV below.
 Rules, all mandatory:
@@ -136,7 +196,8 @@ ${cv}`;
   if (!seen) return { ok: false, missing: ['checker returned no lines'] };
   return { ok: missing.length === 0, missing };
 }
-function factCheck(out, cv, ad) {
+function factCheck(out, cv, ad, title = '') {
+  const titleFlat = String(title || '').toLowerCase();
   const adFlat = String(ad || '').replace(/\s+/g, ' ');
   const cvFlat = cv.replace(/\s+/g, ' ');
   const cvNoHyphen = cvFlat.toLowerCase().replace(/-/g, '');
@@ -158,7 +219,11 @@ function factCheck(out, cv, ad) {
       const key = w.toLowerCase().replace(/[^a-zäöüß&.'-]/g, '');
       if (!key || stop.has(key)) continue;
       const inCv = cvFlat.toLowerCase().includes(key) || cvNoHyphen.includes(key.replace(/-/g, ''));
-      if (!inCv && adFlat.toLowerCase().includes(key)) return 'name from the ad ' + w;
+      // A word the job title uses, or one the ad itself writes in lowercase, is an
+      // ordinary word rather than the name of a person or company.
+      const inTitle = titleFlat.includes(key);
+      const commonInAd = new RegExp('(^|[^A-Za-zÄÖÜäöüß])' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-zÄÖÜäöüß])').test(adFlat);
+      if (!inCv && !commonInAd && !inTitle && adFlat.toLowerCase().includes(key)) return 'name from the ad ' + w;
     }
   }
   return '';
@@ -186,7 +251,7 @@ export default async function handler(req, res) {
   const jobTitle = String(body.jobTitle || '').slice(0, 200), company = String(body.company || '').slice(0, 120);
   if (ad.length < 80 || cv.length < 80) return res.status(400).json({ error: 'ad and cv are required' });
   if (ad.length > 12000 || cv.length > 20000) return res.status(413).json({ error: 'input too long' });
-  const key = process.env.GEMINI_API_KEY;
+  const key = process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY;
   if (!key) return res.status(500).json({ error: 'writer is not configured' });
   try {
     const r = await fetch(ENDPOINT, {
@@ -211,7 +276,7 @@ export default async function handler(req, res) {
     const text = ((cand && cand.content && cand.content.parts) || []).filter(p => p.text).map(p => p.text).join('').trim();
     if (!text) return res.status(502).json({ error: 'empty answer' });
     if (kind === 'cv') {
-      const bad = factCheck(text, cv, ad);
+      const bad = factCheck(text, cv, ad, jobTitle);
       const tooSimilar = overlap(text, cv);
       const profOut = profileOf(text), profCv = profileOf(cv);
       const profileCopy = profOut && profCv ? overlap(profOut, profCv) : 0;
@@ -236,7 +301,7 @@ export default async function handler(req, res) {
         const c2 = j2.candidates && j2.candidates[0];
         const t2 = ((c2 && c2.content && c2.content.parts) || []).filter(p => p.text).map(p => p.text).join('').trim();
         if (r2.ok && t2) {
-          const bad2 = factCheck(t2, cv, ad);
+          const bad2 = factCheck(t2, cv, ad, jobTitle);
           const sim2 = overlap(t2, cv);
           const p2 = profileOf(t2), p2c = profileOf(cv);
           const prof2 = p2 && p2c ? overlap(p2, p2c) : 0;
@@ -254,7 +319,7 @@ export default async function handler(req, res) {
       verifiedCache.set(ck, text);
       return res.status(200).json({ cv: text, model: j.modelVersion || MODEL, overlap: Number(overlap(text, cv).toFixed(2)), profileOverlap: Number(profileCopy.toFixed(2)), claimsChecked: !claims.skipped });
     }
-    const badL = factCheck(text, cv, ad);
+    const badL = factCheck(text, cv, ad, jobTitle);
     const voiceL = voiceCheck(text);
     const claimsL = await claimCheck(text, cv, key);
     const unsupL = claimsL.unsupported || [];
@@ -265,7 +330,7 @@ export default async function handler(req, res) {
       const j2l = await r2l.json();
       const t2l = ((j2l.candidates && j2l.candidates[0] && j2l.candidates[0].content && j2l.candidates[0].content.parts) || []).filter(p => p.text).map(p => p.text).join('').trim();
       if (r2l.ok && t2l) {
-        const bad2l = factCheck(t2l, cv, ad);
+        const bad2l = factCheck(t2l, cv, ad, jobTitle);
         const voice2l = voiceCheck(t2l);
         const claims2l = await claimCheck(t2l, cv, key);
         if (!bad2l && !voice2l && !claims2l.skipped && !(claims2l.unsupported || []).length) return res.status(200).json({ letter: t2l, model: j2l.modelVersion || MODEL, retried: true, claimsChecked: true });
