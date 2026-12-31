@@ -3,8 +3,8 @@
 // filled in once the project exists, and sign-in stays off until then.
 const FIREBASE_CONFIG = null; // e.g. {apiKey:'...',authDomain:'jobdoor.firebaseapp.com',projectId:'jobdoor',appId:'...'}
 const SIGNIN_COPY = {
-  en: { signin: 'Continue with Google', configured: '', unconfigured: 'Cloud sign-in is not set up yet. JobDoor works without an account.', signedIn: 'Signed in as', signOut: 'Sign out', failed: 'Sign-in did not complete. You can continue as guest.' },
-  de: { signin: 'Mit Google fortfahren', configured: '', unconfigured: 'Die Cloud-Anmeldung ist noch nicht eingerichtet. JobDoor funktioniert auch ohne Konto.', signedIn: 'Angemeldet als', signOut: 'Abmelden', failed: 'Die Anmeldung wurde nicht abgeschlossen. Du kannst als Gast fortfahren.' }
+  en: { signin: 'Continue with Google', configured: '', unconfigured: 'Cloud sign-in is not set up yet. JobDoor works without an account.', signedIn: 'Signed in as', signOut: 'Sign out', failed: 'Sign-in did not complete. You can continue as guest.', save: 'Save my work to my account', restore: 'Restore my work from my account', saved: 'Saved to your account.', restored: 'Restored from your account.', saveFailed: 'Could not save. Try again.', noSaved: 'Nothing saved in this account yet.', needPanel: 'Open "Save or restore locally" once, then try again.' },
+  de: { signin: 'Mit Google fortfahren', configured: '', unconfigured: 'Die Cloud-Anmeldung ist noch nicht eingerichtet. JobDoor funktioniert auch ohne Konto.', signedIn: 'Angemeldet als', signOut: 'Abmelden', failed: 'Die Anmeldung wurde nicht abgeschlossen. Du kannst als Gast fortfahren.', save: 'Arbeit im Konto speichern', restore: 'Arbeit aus dem Konto laden', saved: 'Im Konto gespeichert.', restored: 'Aus dem Konto geladen.', saveFailed: 'Speichern fehlgeschlagen. Bitte erneut versuchen.', noSaved: 'In diesem Konto ist noch nichts gespeichert.', needPanel: 'Öffne einmal "Lokal speichern oder laden" und versuche es erneut.' }
 };
 let firebaseUser = null;
 async function cloudSignIn(lang) {
@@ -20,6 +20,28 @@ async function cloudSignIn(lang) {
   onAuthStateChanged(auth, user => { firebaseUser = user; renderCloud(lang); });
   return auth;
 }
+async function cloudSaveRestore(user, mode, lang) {
+  const t = SIGNIN_COPY[lang] || SIGNIN_COPY.en;
+  if (!user || !FIREBASE_CONFIG) return '';
+  const token = await user.getIdToken();
+  const base = `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/users/${encodeURIComponent(user.uid)}`;
+  if (mode === 'save') {
+    const hook = globalThis.__jdIntake;
+    if (!hook) return t.needPanel;
+    const payload = JSON.stringify(hook.get());
+    const body = { fields: { payload: { stringValue: payload }, savedAt: { timestampValue: new Date().toISOString() } } };
+    const r = await fetch(base + '?updateMask.fieldPaths=payload&updateMask.fieldPaths=savedAt', { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return r.ok ? t.saved : t.saveFailed;
+  }
+  const r = await fetch(base, { headers: { Authorization: 'Bearer ' + token } });
+  if (!r.ok) return t.noSaved;
+  const j = await r.json();
+  const raw = j && j.fields && j.fields.payload && j.fields.payload.stringValue;
+  if (!raw) return t.noSaved;
+  const hook = globalThis.__jdIntake;
+  if (!hook) return t.needPanel;
+  try { hook.restore(JSON.parse(raw)); return t.restored; } catch (e) { return t.saveFailed; }
+}
 function renderCloud(lang) {
   const box = document.getElementById('jd-cloud');
   if (!box) return;
@@ -31,7 +53,13 @@ function renderCloud(lang) {
     const out = document.createElement('button');
     out.type = 'button'; out.className = 'ld-secondary'; out.textContent = t.signOut;
     out.addEventListener('click', async () => { const { getAuth, signOut } = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js'); await signOut(getAuth()); firebaseUser = null; renderCloud(lang); });
-    box.append(p, out);
+    const sv = document.createElement('button');
+    sv.type = 'button'; sv.className = 'ld-secondary'; sv.textContent = t.save;
+    sv.addEventListener('click', async () => { const m = await cloudSaveRestore(firebaseUser, 'save', lang); const n = document.createElement('p'); n.className = 'ld-note'; n.textContent = m; box.append(n); });
+    const rs = document.createElement('button');
+    rs.type = 'button'; rs.className = 'ld-secondary'; rs.textContent = t.restore;
+    rs.addEventListener('click', async () => { const m = await cloudSaveRestore(firebaseUser, 'restore', lang); const n = document.createElement('p'); n.className = 'ld-note'; n.textContent = m; box.append(n); });
+    box.append(p, sv, rs, out);
     return;
   }
   if (!FIREBASE_CONFIG) { const p = document.createElement('p'); p.className = 'ld-note'; p.textContent = t.unconfigured; box.append(p); return; }
