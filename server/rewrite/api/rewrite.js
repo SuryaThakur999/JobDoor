@@ -34,6 +34,10 @@ ${ad}
 CV:
 ${cv}`;
 }
+function skillsOf(cv) {
+  const m = /(?:^|\n)[\s\-–—•*#=_]*(?:CORE SKILLS|SKILLS|KENNTNISSE)[\s\-–—•*#=_:]*\n([\s\S]{20,2000}?)(?=\n[\s\-–—•*#=_]*(?:PROFESSIONAL EXPERIENCE|BERUFSERFAHRUNG|EXPERIENCE|SELECTED PROJECTS|PROJECTS|EDUCATION|AUSBILDUNG)\b)/i.exec(String(cv || ''));
+  return m ? m[1].trim().slice(0, 1200) : '';
+}
 function cvPrompt(jobTitle, company, ad, cv) {
   return `You rewrite one candidate's CV for one job. You may re-word, re-order and tighten. You may not add anything.
 Rules, all mandatory:
@@ -46,6 +50,9 @@ Rules, all mandatory:
 - Plain text only. No markdown, no bullets characters other than "- " at the start of a bullet line, no bold, no tables.
 - Write in the CV's own voice: no "this candidate", "this professional", "the candidate", never address the employer, never pitch. Start the profile like a headline, e.g. "Performance marketing manager with three years across paid social, SEO and CRM automation." Sentence fragments and verb-first bullets are correct.
 - Never claim a scale, a budget, a team size, a channel or a tool that the CV does not state.
+- The only skills, channels and tools you may name are those listed in the CV's skills section below or named inside a role bullet of the CV. Anything the ad asks for that is not there must simply be left out, never asserted.
+ALLOWED SKILLS (from the CV):
+${skillsOf(cv)}
 - Write in English.
 JOB TITLE: ${jobTitle}
 COMPANY: ${company}
@@ -244,7 +251,25 @@ export default async function handler(req, res) {
       verifiedCache.set(ck, text);
       return res.status(200).json({ cv: text, model: j.modelVersion || MODEL, overlap: Number(overlap(text, cv).toFixed(2)), profileOverlap: Number(profileCopy.toFixed(2)), claimsChecked: !claims.skipped });
     }
-    return res.status(200).json({ letter: text, model: j.modelVersion || MODEL });
+    const badL = factCheck(text, cv, ad);
+    const voiceL = voiceCheck(text);
+    const claimsL = await claimCheck(text, cv, key);
+    const unsupL = claimsL.unsupported || [];
+    if (badL || voiceL || claimsL.skipped || unsupL.length) {
+      const hintL = badL ? 'It used "' + badL + '", which is not in the CV.' : voiceL ? 'It wrote about "' + voiceL + '". Write in the candidate\'s own voice, first person.' : claimsL.skipped ? 'The checker could not verify the claims.' : 'These statements are not supported by the CV: ' + unsupL.slice(0, 4).map(x => '"' + String(x.text).slice(0, 140) + '"').join(' | ') + '.';
+      const r2l = await fetch(ENDPOINT, { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hintL + ' Every sentence must trace to a line of the CV.' }] }], generationConfig: { temperature: 0.5, maxOutputTokens: 900 } }) });
+      const j2l = await r2l.json();
+      const t2l = ((j2l.candidates && j2l.candidates[0] && j2l.candidates[0].content && j2l.candidates[0].content.parts) || []).filter(p => p.text).map(p => p.text).join('').trim();
+      if (r2l.ok && t2l) {
+        const bad2l = factCheck(t2l, cv, ad);
+        const voice2l = voiceCheck(t2l);
+        const claims2l = await claimCheck(t2l, cv, key);
+        if (!bad2l && !voice2l && !claims2l.skipped && !(claims2l.unsupported || []).length) return res.status(200).json({ letter: t2l, model: j2l.modelVersion || MODEL, retried: true, claimsChecked: true });
+      }
+      return res.status(422).json({ error: 'letter claim check failed: ' + (badL || voiceL || (unsupL[0] && String(unsupL[0].text).slice(0, 120)) || 'unverified') });
+    }
+    return res.status(200).json({ letter: text, model: j.modelVersion || MODEL, claimsChecked: true });
   } catch (e) {
     return res.status(502).json({ error: 'writer unavailable' });
   }

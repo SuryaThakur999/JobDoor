@@ -50,3 +50,6 @@ body.jd-account-open{overflow:hidden}#jd-account-dialog{position:fixed;inset:0;z
 #local-recovery-panel{scroll-margin-top:76px}
 #local-recovery-panel:focus-visible{outline:2px solid #7762bd;outline-offset:4px}
 .intake-complete [data-backup-after-draft]{min-height:44px;white-space:normal;max-width:100%}
+.ld-cloud{margin:.6rem 0 .2rem}
+.ld-cloud .ld-secondary{width:100%;padding:.6rem .8rem;border-radius:.7rem;border:1px solid rgba(0,0,0,.14);background:#fff;font:inherit;cursor:pointer}
+.ld-note{margin:.2rem 0 0;font-size:.82rem;opacity:.75}

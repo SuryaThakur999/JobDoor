@@ -1,3 +1,45 @@
+// Optional cloud sign-in. Guest use is always available and unchanged.
+// The Firebase web config below is public by design (it is not a secret); it is
+// filled in once the project exists, and sign-in stays off until then.
+const FIREBASE_CONFIG = null; // e.g. {apiKey:'...',authDomain:'jobdoor.firebaseapp.com',projectId:'jobdoor',appId:'...'}
+const SIGNIN_COPY = {
+  en: { signin: 'Continue with Google', configured: '', unconfigured: 'Cloud sign-in is not set up yet. JobDoor works without an account.', signedIn: 'Signed in as', signOut: 'Sign out', failed: 'Sign-in did not complete. You can continue as guest.' },
+  de: { signin: 'Mit Google fortfahren', configured: '', unconfigured: 'Die Cloud-Anmeldung ist noch nicht eingerichtet. JobDoor funktioniert auch ohne Konto.', signedIn: 'Angemeldet als', signOut: 'Abmelden', failed: 'Die Anmeldung wurde nicht abgeschlossen. Du kannst als Gast fortfahren.' }
+};
+let firebaseUser = null;
+async function cloudSignIn(lang) {
+  if (!FIREBASE_CONFIG) return;
+  const base = 'https://www.gstatic.com/firebasejs/10.12.2/';
+  const { initializeApp } = await import(base + 'firebase-app.js');
+  const { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } = await import(base + 'firebase-auth.js');
+  const app = initializeApp(FIREBASE_CONFIG);
+  const auth = getAuth(app);
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  await signInWithPopup(auth, provider);
+  onAuthStateChanged(auth, user => { firebaseUser = user; renderCloud(lang); });
+  return auth;
+}
+function renderCloud(lang) {
+  const box = document.getElementById('jd-cloud');
+  if (!box) return;
+  const t = SIGNIN_COPY[lang] || SIGNIN_COPY.en;
+  box.textContent = '';
+  if (firebaseUser) {
+    const p = document.createElement('p');
+    p.textContent = t.signedIn + ' ' + (firebaseUser.email || firebaseUser.displayName || '');
+    const out = document.createElement('button');
+    out.type = 'button'; out.className = 'ld-secondary'; out.textContent = t.signOut;
+    out.addEventListener('click', async () => { const { getAuth, signOut } = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js'); await signOut(getAuth()); firebaseUser = null; renderCloud(lang); });
+    box.append(p, out);
+    return;
+  }
+  if (!FIREBASE_CONFIG) { const p = document.createElement('p'); p.className = 'ld-note'; p.textContent = t.unconfigured; box.append(p); return; }
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'ld-secondary'; b.textContent = t.signin;
+  b.addEventListener('click', () => { cloudSignIn(lang).catch(() => { const p = document.createElement('p'); p.className = 'ld-note'; p.textContent = (SIGNIN_COPY[lang] || SIGNIN_COPY.en).failed; box.append(p); }); });
+  box.append(b);
+}
 // Private, no-network optional-account design harness. This is not an auth provider.
 if ((location.protocol==='http:' && ['127.0.0.1','localhost'].includes(location.hostname)) || location.origin==='https://career-check-demo.surge.sh') {
  const $=x=>document.getElementById('jd-account-'+x),dialog=$('dialog'),form=$('form'),device=dialog.querySelector('.ld-device');
@@ -28,6 +70,7 @@ if ((location.protocol==='http:' && ['127.0.0.1','localhost'].includes(location.
   $('edge').setAttribute('d',mode==='signup'?'M0 31Q0 10 24 6Q49 2 114 4Q214 11 320 1Q372 -3 387 14L390 30V47H0Z':'M0 35Q30 20 103 22Q194 25 273 14Q365 -5 390 2V47H0Z');
   for(const k of ['password','confirm'])$(k).type=shown?'text':'password';
   $('show').setAttribute('aria-label',shown?t.hide:t.show);$('show').setAttribute('aria-pressed',String(shown));
+  try{renderCloud(lang);}catch(e){}
  }
  function go(next){
   if(next===mode){focusTitle();return;}
