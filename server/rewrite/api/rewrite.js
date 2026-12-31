@@ -11,7 +11,7 @@ function gate(ip) {
   if (dayCount >= 400) return 'This writer has reached its daily limit. Try again tomorrow.';
   const r = hits.get(ip) || { start: now, n: 0 };
   if (now - r.start > 3600e3) { r.start = now; r.n = 0; }
-  if (r.n >= 12) return 'You have used the writer 12 times this hour. Try again later.';
+  if (r.n >= 20) return 'You have used the writer 20 times this hour. Try again later.';
   r.n++; hits.set(ip, r); dayCount++;
   return '';
 }
@@ -36,9 +36,10 @@ function cvPrompt(jobTitle, company, ad, cv) {
 Rules, all mandatory:
 - Every employer, job title, date, degree, tool, metric and achievement must come from the CV below, unchanged in substance. Never invent an employer, a number, a date, a tool or a result. Never merge two roles. Never drop a role.
 - Keep the same section order as the CV: name and contact line, PROFILE, CORE SKILLS, PROFESSIONAL EXPERIENCE, SELECTED PROJECTS, EDUCATION, CERTIFICATIONS & LANGUAGES (skip a section only if the CV has none).
-- Rewrite PROFILE into two or three sentences aimed at this job, using only facts the CV states.
+- Write the PROFILE from scratch as two or three sentences that name what this job needs and connect it to evidence the CV states. Do not reuse the CV's existing profile sentence, and do not paraphrase it clause by clause.
 - In CORE SKILLS keep the same categories but order each line so the skills this ad asks for come first. Do not add a skill the CV does not list.
 - For every role keep the company line, the role line and the dates exactly as the CV writes them. Rewrite the bullets: at most four per role, most relevant to this ad first, each one sentence, starting with a verb, keeping the same facts and the same numbers.
+- Rewrite every sentence in your own words. Do not copy a sentence from the CV verbatim, except the company line, the role line, the dates, the contact line and the section headings.
 - Plain text only. No markdown, no bullets characters other than "- " at the start of a bullet line, no bold, no tables.
 - Write in English.
 JOB TITLE: ${jobTitle}
@@ -48,8 +49,24 @@ ${ad}
 CV:
 ${cv}`;
 }
-function factCheck(out, cv) {
+function overlap(out, cv) {
+  const norm = s => s.toLowerCase().replace(/[^a-z0-9äöüß ]+/g, ' ').split(/\s+/).filter(Boolean);
+  const a = norm(cv), b = norm(out);
+  if (b.length < 50) return 1;
+  const grams = new Set();
+  for (let i = 0; i + 5 <= a.length; i++) grams.add(a.slice(i, i + 5).join(' '));
+  let hit = 0, total = 0;
+  for (let i = 0; i + 5 <= b.length; i++) { total++; if (grams.has(b.slice(i, i + 5).join(' '))) hit++; }
+  return total ? hit / total : 0;
+}
+function profileOf(text) {
+  const m = /(?:^|\n)[\s\-–—•*#=_]*(?:PROFILE|PROFIL|SUMMARY|PROFILBESCHREIBUNG)[\s\-–—•*#=_:]*\n([\s\S]{40,1500}?)(?=\n[\s\-–—•*#=_]*(?:CORE SKILLS|SKILLS|KENNTNISSE|PROFESSIONAL EXPERIENCE|BERUFSERFAHRUNG|EXPERIENCE|EDUCATION|AUSBILDUNG)\b)/i.exec(String(text || ''));
+  return m ? m[1] : '';
+}
+function factCheck(out, cv, ad) {
+  const adFlat = String(ad || '').replace(/\s+/g, ' ');
   const cvFlat = cv.replace(/\s+/g, ' ');
+  const cvNoHyphen = cvFlat.toLowerCase().replace(/-/g, '');
   const cvDigits = cvFlat.replace(/[.,]/g, '');
   for (const m of out.matchAll(/\d[\d.,]*\s*%?/g)) {
     const digits = m[0].replace(/[^\d]/g, '');
@@ -59,12 +76,16 @@ function factCheck(out, cv) {
   const lines = out.split('\n');
   for (const line of lines) {
     const words = line.trim().split(/\s+/);
-    for (let i = 1; i < words.length; i++) {
+    const cap = x => /^[A-ZÄÖÜ][A-Za-zÄÖÜäöüß&.'-]{1,}$/.test(String(x || '').replace(/^[^A-Za-zÄÖÜ]+/, ''));
+    for (let i = 2; i < words.length; i++) {
       const w = words[i];
       if (!/^[A-ZÄÖÜ][A-Za-zÄÖÜäöüß&.'-]{2,}$/.test(w)) continue;
+      const entity = /\d/.test(w) || /[a-zäöüß][A-ZÄÖÜ]/.test(w) || cap(words[i - 1]) || cap(words[i + 1]);
+      if (!entity) continue;
       const key = w.toLowerCase().replace(/[^a-zäöüß&.'-]/g, '');
       if (!key || stop.has(key)) continue;
-      if (!cvFlat.toLowerCase().includes(key)) return 'name ' + w;
+      const inCv = cvFlat.toLowerCase().includes(key) || cvNoHyphen.includes(key.replace(/-/g, ''));
+      if (!inCv && adFlat.toLowerCase().includes(key)) return 'name from the ad ' + w;
     }
   }
   return '';
@@ -97,8 +118,12 @@ export default async function handler(req, res) {
         generationConfig: { temperature: kind === 'cv' ? 0.2 : 0.3, maxOutputTokens: kind === 'cv' ? 2400 : 900 }
       })
     });
-    const j = await r.json();
-    if (!r.ok) {
+    let j = await r.json();
+    if (!r.ok && r.status >= 500) {
+      await new Promise(z => setTimeout(z, 2500));
+      const r3 = await fetch(ENDPOINT, { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: kind === 'cv' ? cvPrompt(jobTitle, company, ad, cv) : prompt(jobTitle, company, ad, cv) }] }], generationConfig: { temperature: kind === 'cv' ? 0.2 : 0.3, maxOutputTokens: kind === 'cv' ? 2400 : 900 } }) });
+      if (r3.ok) j = await r3.json(); else { const e3 = await r3.text(); return res.status(502).json({ error: e3.slice(0, 200) }); }
+    } else if (!r.ok) {
       const msg = (j && j.error && j.error.message) || 'model error';
       return res.status(r.status === 429 ? 429 : 502).json({ error: msg });
     }
@@ -106,10 +131,33 @@ export default async function handler(req, res) {
     const text = ((cand && cand.content && cand.content.parts) || []).filter(p => p.text).map(p => p.text).join('').trim();
     if (!text) return res.status(502).json({ error: 'empty answer' });
     if (kind === 'cv') {
-      const bad = factCheck(text, cv);
-      if (bad) return res.status(422).json({ error: 'fact check failed on ' + bad });
-      if (text.length < 400) return res.status(422).json({ error: 'rewrite too short' });
-      return res.status(200).json({ cv: text, model: j.modelVersion || MODEL });
+      const bad = factCheck(text, cv, ad);
+      const tooSimilar = overlap(text, cv);
+      const profOut = profileOf(text), profCv = profileOf(cv);
+      const profileCopy = profOut && profCv ? overlap(profOut, profCv) : 0;
+      if (bad || text.length < 400 || tooSimilar > 0.8 || profileCopy > 0.6) {
+        const hint = bad ? 'Your previous answer failed this check: it used "' + bad + '", which is not in the CV. Use only wording and facts from the CV.' : profileCopy > 0.6 ? 'Your previous PROFILE paragraph copied the CV almost word for word. Write the PROFILE as two or three new sentences of your own that answer this ad, using only facts the CV states.' : 'Your previous answer copied the CV too closely. Rewrite the profile and the bullets in different words.';
+        const r2 = await fetch(ENDPOINT, {
+          method: 'POST',
+          headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: cvPrompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hint }] }],
+            generationConfig: { temperature: 0.6, maxOutputTokens: 2400 }
+          })
+        });
+        const j2 = await r2.json();
+        const c2 = j2.candidates && j2.candidates[0];
+        const t2 = ((c2 && c2.content && c2.content.parts) || []).filter(p => p.text).map(p => p.text).join('').trim();
+        if (r2.ok && t2) {
+          const bad2 = factCheck(t2, cv, ad);
+          const sim2 = overlap(t2, cv);
+          const p2 = profileOf(t2), p2c = profileOf(cv);
+          const prof2 = p2 && p2c ? overlap(p2, p2c) : 0;
+          if (!bad2 && t2.length >= 400 && sim2 <= 0.8 && prof2 <= 0.6) return res.status(200).json({ cv: t2, model: j2.modelVersion || MODEL, retried: true, overlap: Number(sim2.toFixed(2)), profileOverlap: Number(prof2.toFixed(2)) });
+        }
+        return res.status(422).json({ error: bad ? 'fact check failed on ' + bad : tooSimilar > 0.8 ? 'rewrite was a copy of the CV' : profileCopy > 0.6 ? 'profile was copied from the CV' : 'rewrite too short' });
+      }
+      return res.status(200).json({ cv: text, model: j.modelVersion || MODEL, overlap: Number(overlap(text, cv).toFixed(2)), profileOverlap: Number(profileCopy.toFixed(2)) });
     }
     return res.status(200).json({ letter: text, model: j.modelVersion || MODEL });
   } catch (e) {
