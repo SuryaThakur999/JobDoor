@@ -81,6 +81,7 @@ if (typeof document !== 'undefined') {
 
 
 
+
 const original = window.fetch.bind(window);
 window.fetch = async function (input, init) {
   const url = typeof input === 'string' ? input : (input && input.url) || '';
@@ -109,6 +110,7 @@ window.fetch = async function (input, init) {
       const data = await res.clone().json();
       if (data && (data.letter || data.cv)) {
         store[key] = { at: Date.now(), data }; save(store);
+        
         if (data.letter) { letterByTitle.set(key, data.letter); setTimeout(showPdfLetter, 50); }
       }
     } catch {}
