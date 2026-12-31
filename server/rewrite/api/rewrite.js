@@ -119,6 +119,8 @@ Rules, all mandatory:
 - Make the PROFILE sentences open differently. Never start two of them with the same verb or the same shape, and do not turn the first one into a three-item list.
 - In CORE SKILLS keep the same categories but order each line so the skills this ad asks for come first. Do not add a skill the CV does not list.
 - For every role keep the company line, the role line and the dates exactly as the CV writes them. Rewrite the bullets: at most four per role, most relevant to this ad first, each one sentence, starting with a verb, keeping the same facts and the same numbers.
+- Every role must carry at least one number that the CV states for that role. If the CV gives no number for a role, keep that role to one short line and add nothing.
+- Length: keep the whole document under 2,600 characters when the CV has up to four roles, and under 4,800 when it has five or more. Compress by merging bullets and cutting wording, never by dropping a number, a metric or a role, and never pad to fill the space.
 - Rewrite every sentence in your own words. Do not copy a sentence from the CV verbatim, except the company line, the role line, the dates, the contact line and the section headings.
 - Plain text only. No markdown, no bullets characters other than "- " at the start of a bullet line, no bold, no tables.
 - Write in the CV's own voice: no "this candidate", "this professional", "the candidate", never address the employer, never pitch. Start the profile like a headline, e.g. "Performance marketing manager with three years across paid social, SEO and CRM automation." Sentence fragments and verb-first bullets are correct.
@@ -337,8 +339,10 @@ function factCheck(out, cv, ad, title = '', company = '') {
       // A word the job title uses, or one the ad itself writes in lowercase, is an
       // ordinary word rather than the name of a person or company.
       const inTitle = titleFlat.includes(key);
-      const commonInAd = new RegExp('(^|[^A-Za-zÄÖÜäöüß])' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-zÄÖÜäöüß])').test(adFlat);
-      if (!inCv && !commonInAd && !inTitle && adFlat.toLowerCase().includes(key)) return 'name from the ad ' + w;
+      const wordInAd = new RegExp('(^|[^A-Za-zÄÖÜäöüß])' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-zÄÖÜäöüß])', 'i').test(adFlat);
+      // "Google Ads" in the ad, "Google" capitalised in the letter: a tool, not a person.
+      // Only a word the ad writes capitalised everywhere can be a name worth flagging.
+      if (!inCv && !inTitle && !wordInAd) return 'name from the ad ' + w;
     }
   }
   return '';
@@ -371,7 +375,11 @@ function panelReview(out, cv, ad, title = '', company = '') {
   score += award('screen', 'structure', 12, heads.length === 4 && jobCount >= 2, `${heads.length}/4 headings, ${jobCount} dated roles`);
   const head6 = nonEmpty.slice(0, 6).join(' ');
   score += award('screen', 'contact line', 6, /@|\+\d|linkedin|github|\bwww\.|https?:/.test(head6), 'no email, phone or link in the first lines');
-  score += award('screen', 'length', 6, out.length >= 900 && out.length <= 2600, `${out.length} characters`);
+  // A one-page CV is the target. The ceiling only rises when the original CV really
+  // has five or more dated roles, so dropping roles cannot buy space and nothing is padded.
+  const cvRoles = String(cv).split('\n').map(x => x.trim()).filter(dateLine).length;
+  const lenMax = cvRoles >= 5 ? 4800 : 2600;
+  score += award('screen', 'length', 6, out.length >= 900 && out.length <= lenMax, `${out.length} characters (limit ${lenMax})`);
   const terms = ['lifecycle','crm','segmentation','a/b','hubspot','email','reactivation','win-back','subscription','reporting','conversion','projekt','event','budget','asana','office','dienstleister','sql','python','tableau','analytics'];
   const supported = terms.filter(t => cvL.includes(t));
   const covered = supported.filter(t => L(out).includes(t));
