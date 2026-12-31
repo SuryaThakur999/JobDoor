@@ -1,0 +1,2 @@
+Browser build uses Mozilla PDF.js 6.5.438 (Apache License, Version 2.0; see PDFJS-LICENSE.txt).
+In JobDoor's compiled browser bundle, the local-only PDF.js LoopbackPort can copy ArrayBuffers when transfer is unsupported, without touching the standard native worker path, the parser, or its worker module. This enables PDF parsing and local rendering in browsers that cannot transfer buffers. The build source records the compatibility change in pdf-loopback-compat.mjs.

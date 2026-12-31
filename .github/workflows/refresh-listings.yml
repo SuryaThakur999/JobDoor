@@ -1,0 +1,46 @@
+name: Refresh listings
+
+# Rebuilds the published listing snapshots from the live employer boards and
+# writes them to the "snapshots" branch as a single commit.
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-listings
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install the browser the scan uses
+        run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+
+      - name: Read the boards and write the snapshots
+        run: node scripts/make-snapshots.mjs "$RUNNER_TEMP/snap"
+
+      - name: Publish to the snapshots branch, one commit each run
+        run: |
+          set -euo pipefail
+          git config user.name "Surya Thakur"
+          git config user.email "surya.thakur.nh1@gmail.com"
+          git checkout --orphan snapshots
+          git rm -rf . --quiet
+          cp "$RUNNER_TEMP"/snap/*.json .
+          git add -A
+          git commit -m "Refresh listings"
+          git push --force origin snapshots
