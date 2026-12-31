@@ -19,6 +19,9 @@ export const markets=Object.freeze({
    g('n26','N26'),g('intercom','Intercom'),g('hellofresh','HelloFresh'),
    r('zalando','Zalando','https://jobs.zalando.com/en/jobs?query=marketing'),
  ]},
+ munich:{id:'munich',label:'Munich',country:'DE',places:['munich','münchen','muenchen'],boards:[
+   p('personio','Personio'),a('egym','EGYM'),a('holidu','Holidu'),p('westwing','Westwing'),g('celonis','Celonis'),g('flix','Flix'),
+ ]},
  frankfurt:{id:'frankfurt',label:'Frankfurt am Main',country:'DE',places:['frankfurt','hesse','hessen'],boards:[
    p('bloomwell','Bloomwell','com'),p('cotinga','COTINGA'),g('verve','Verve'),
    g('mongodb','MongoDB',{withList:true}),g('datadog','Datadog',{withList:true}),g('flix','Flix'),

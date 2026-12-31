@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 
 const base = (process.env.SNAP_BASE || 'https://career-check-demo.surge.sh').replace(/\/$/, '');
 const outDir = process.argv[2] || 'snap';
-const markets = (process.env.SNAP_MARKETS || 'leipzig,berlin,frankfurt,germany').split(',').filter(Boolean);
+const markets = (process.env.SNAP_MARKETS || 'leipzig,berlin,frankfurt,munich,germany').split(',').filter(Boolean);
 
 mkdirSync(outDir, { recursive: true });
 const browser = await chromium.launch({ headless: true });
