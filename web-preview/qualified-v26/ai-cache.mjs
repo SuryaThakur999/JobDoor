@@ -9,14 +9,14 @@ const save = (o) => { try { localStorage.setItem(STORE, JSON.stringify(o)); } ca
 const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + '.' + s.length.toString(36); };
 
 let shown = false;
-function showLimit(text) {
+function showLimit(text, heading) {
   if (shown) return; shown = true;
   const bar = document.createElement('div');
   bar.id = 'jd-ai-limit';
   bar.setAttribute('role', 'status');
   bar.setAttribute('aria-live', 'polite');
   const title = document.createElement('strong');
-  title.textContent = 'AI writer is at its limit';
+  title.textContent = heading || 'AI writer is at its limit';
   const body = document.createElement('p');
   body.textContent = text;
   const btn = document.createElement('button');
@@ -92,10 +92,14 @@ window.fetch = async function (input, init) {
     return new Response(JSON.stringify(hit.data), { status: 200, headers: { 'Content-Type': 'application/json', 'X-JD-Cache': 'hit' } });
   }
   const res = await original(input, init);
-  if (res.status === 429) {
+  if (res.status === 429 || res.status >= 500) {
     let payload = {};
     try { payload = await res.clone().json(); } catch {}
-    showLimit(payload.error || 'The AI writer has reached its limit for today. It comes back at 09:00 (Berlin time). Your CV, the matches and the standard letter still work.');
+    const down = payload.code === 'writer_unavailable' || res.status >= 500;
+    showLimit(
+      payload.error || (down ? 'The AI writer is unavailable right now. Everything else still works: your CV, the matches and the standard letter.' : 'The AI writer has reached its limit for today. It comes back at 09:00 (Berlin time). Your CV, the matches and the standard letter still work.'),
+      down ? 'AI writer is unavailable' : 'AI writer is at its limit'
+    );
     return res;
   }
   if (res.ok) {

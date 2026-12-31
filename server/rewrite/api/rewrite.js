@@ -349,27 +349,15 @@ export default async function handler(req, res) {
   const key = process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY;
   if (!key) return res.status(500).json({ error: 'writer is not configured' });
   try {
-    const r = await fetch(ENDPOINT, {
-      method: 'POST',
-      headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: kind === 'cv' ? cvPrompt(jobTitle, company, ad, cv) : prompt(jobTitle, company, ad, cv) }] }],
-        generationConfig: { temperature: kind === 'cv' ? 0.2 : 0.3, maxOutputTokens: kind === 'cv' ? 2400 : 900 }
-      })
-    });
-    let j = await r.json();
-    if (!r.ok && r.status >= 500) {
-      await new Promise(z => setTimeout(z, 2500));
-      const r3 = await fetch(ENDPOINT, { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: kind === 'cv' ? cvPrompt(jobTitle, company, ad, cv) : prompt(jobTitle, company, ad, cv) }] }], generationConfig: { temperature: kind === 'cv' ? 0.2 : 0.3, maxOutputTokens: kind === 'cv' ? 2400 : 900 } }) });
-      if (r3.ok) j = await r3.json(); else { const e3 = await r3.text(); return res.status(502).json({ error: e3.slice(0, 200) }); }
-    } else if (!r.ok) {
-      const msg = (j && j.error && j.error.message) || 'model error';
-      if (r.status === 429) return res.status(429).json({ code: 'model_quota', error: 'The AI writer has reached its limit for today. It comes back at 09:00 (Berlin time). Everything else still works: your CV, the matches and the standard letter.' });
-      return res.status(502).json({ error: msg });
+    const g = await chat(kind === 'cv' ? cvPrompt(jobTitle, company, ad, cv) : prompt(jobTitle, company, ad, cv),
+      { temperature: kind === 'cv' ? 0.2 : 0.3, maxTokens: kind === 'cv' ? 2400 : 900 });
+    if (!g.ok) {
+      if (g.status === 429) return res.status(429).json({ code: 'model_quota', error: 'The AI writer has reached its limit for today. It comes back at 09:00 (Berlin time). Everything else still works: your CV, the matches and the standard letter.' });
+      if (g.status === 500) return res.status(500).json({ error: 'writer is not configured' });
+      return res.status(503).json({ code: 'writer_unavailable', error: 'The AI writer is unavailable right now. Everything else still works: your CV, the matches and the standard letter.' });
     }
-    const cand = j.candidates && j.candidates[0];
-    const text = ((cand && cand.content && cand.content.parts) || []).filter(p => p.text).map(p => p.text).join('').trim();
-    if (!text) return res.status(502).json({ error: 'empty answer' });
+    const text = g.text;
+    const j = { modelVersion: g.model };
     if (kind === 'cv') {
       const bad = factCheck(text, cv, ad, jobTitle);
       const tooSimilar = overlap(text, cv);
@@ -385,18 +373,9 @@ export default async function handler(req, res) {
       if (bad || badVoice || unverified || !prof.ok || text.length < 400 || tooSimilar > 0.8 || profileLifted || unsupported.length) {
         const hint = !prof.ok ? 'These PROFILE sentences are not supported by a line of the CV, so remove them or replace them with a statement the CV supports: ' + prof.missing.slice(0, 4).map(x => '"' + x + '"').join(' | ') + '.' : unverified ? 'The checker could not verify your claims. Keep every statement to a fact the CV states in a single line.' : bad ? 'Your previous answer failed this check: it used "' + bad + '", which is not in the CV. Use only wording and facts from the CV.' : badVoice ? 'Your previous answer wrote about "this candidate" or "the candidate". Write in the CV\'s own voice, never in the third person.' : unsupported.length ? 'These sentences are not supported by the CV, so remove or rewrite them: ' + unsupported.slice(0, 6).map(x => '"' + String(x.text).slice(0, 160) + '"').join(' | ') + '. Every statement must trace to a line of the CV.' : profileLifted ? 'Your previous PROFILE paragraph copied the CV almost word for word. Write the PROFILE as two or three new sentences of your own that answer this ad, using only facts the CV states.' : 'Your previous answer copied the CV too closely. Rewrite the profile and the bullets in different words.';
         for (const temp of [0.6, 0.85]) {
-        const r2 = await fetch(ENDPOINT, {
-          method: 'POST',
-          headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: cvPrompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hint + '\nStart the PROFILE from this sentence of the CV and re-word it: "' + (profileOf(cv).split(/(?<=\.)\s+/)[0] || '').slice(0, 300) + '". Keep every other sentence tied to a line of the CV.' }] }],
-            generationConfig: { temperature: temp, maxOutputTokens: 2400 }
-          })
-        });
-        const j2 = await r2.json();
-        const c2 = j2.candidates && j2.candidates[0];
-        const t2 = ((c2 && c2.content && c2.content.parts) || []).filter(p => p.text).map(p => p.text).join('').trim();
-        if (r2.ok && t2) {
+        const g2 = await chat(cvPrompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hint + '\nStart the PROFILE from this sentence of the CV and re-word it: "' + (profileOf(cv).split(/(?<=\.)\s+/)[0] || '').slice(0, 300) + '". Keep every other sentence tied to a line of the CV.', { temperature: temp, maxTokens: 2400 });
+        const t2 = g2.ok ? g2.text : '';
+        if (t2) {
           const bad2 = factCheck(t2, cv, ad, jobTitle);
           const sim2 = overlap(t2, cv);
           const p2 = profileOf(t2), p2c = profileOf(cv);
@@ -407,7 +386,7 @@ export default async function handler(req, res) {
           const u2 = c2r.unsupported || [];
           const unv2 = c2r.skipped;
           const prof2c = await profileEvidence(p2, cv, key);
-          if (!bad2 && !v2 && !unv2 && prof2c.ok && !u2.length && t2.length >= 400 && sim2 <= 0.8 && !lifted2) { if (verifiedCache.size > 200) verifiedCache.clear(); verifiedCache.set(ck, t2); return res.status(200).json({ cv: t2, model: j2.modelVersion || MODEL, retried: true, overlap: Number(sim2.toFixed(2)), profileOverlap: Number(prof2.toFixed(2)), claimsChecked: !c2r.skipped }); }
+          if (!bad2 && !v2 && !unv2 && prof2c.ok && !u2.length && t2.length >= 400 && sim2 <= 0.8 && !lifted2) { if (verifiedCache.size > 200) verifiedCache.clear(); verifiedCache.set(ck, t2); return res.status(200).json({ cv: t2, model: g2.model || MODEL, retried: true, overlap: Number(sim2.toFixed(2)), profileOverlap: Number(prof2.toFixed(2)), claimsChecked: !c2r.skipped }); }
         }
         }
         return res.status(422).json({ error: bad ? 'fact check failed on ' + bad : badVoice ? 'third-person voice' : !prof.ok ? 'profile claim without a CV line: ' + String(prof.missing[0] || '').slice(0, 120) : unverified ? 'claims could not be verified' : unsupported.length ? 'unsupported claim: ' + String(unsupported[0].text).slice(0, 120) : tooSimilar > 0.8 ? 'rewrite was a copy of the CV' : profileLifted ? 'profile was copied from the CV' : 'rewrite too short' });
@@ -422,20 +401,18 @@ export default async function handler(req, res) {
     const unsupL = claimsL.unsupported || [];
     if (badL || voiceL || claimsL.skipped || unsupL.length) {
       const hintL = badL ? 'It used "' + badL + '", which is not in the CV.' : voiceL ? 'It wrote about "' + voiceL + '". Write in the candidate\'s own voice, first person.' : claimsL.skipped ? 'The checker could not verify the claims.' : 'These statements are not supported by the CV: ' + unsupL.slice(0, 4).map(x => '"' + String(x.text).slice(0, 140) + '"').join(' | ') + '.';
-      const r2l = await fetch(ENDPOINT, { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hintL + ' Every sentence must trace to a line of the CV.' }] }], generationConfig: { temperature: 0.5, maxOutputTokens: 900 } }) });
-      const j2l = await r2l.json();
-      const t2l = ((j2l.candidates && j2l.candidates[0] && j2l.candidates[0].content && j2l.candidates[0].content.parts) || []).filter(p => p.text).map(p => p.text).join('').trim();
-      if (r2l.ok && t2l) {
+      const g2l = await chat(prompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hintL + ' Every sentence must trace to a line of the CV.', { temperature: 0.5, maxTokens: 900 });
+      const t2l = g2l.ok ? g2l.text : '';
+      if (t2l) {
         const bad2l = factCheck(t2l, cv, ad, jobTitle);
         const voice2l = voiceCheck(t2l);
         const claims2l = await claimCheck(t2l, cv, key, jobTitle);
-        if (!bad2l && !voice2l && !claims2l.skipped && !(claims2l.unsupported || []).length) return res.status(200).json({ letter: t2l, model: j2l.modelVersion || MODEL, retried: true, claimsChecked: true });
+        if (!bad2l && !voice2l && !claims2l.skipped && !(claims2l.unsupported || []).length) return res.status(200).json({ letter: t2l, model: g2l.model || MODEL, retried: true, claimsChecked: true });
       }
       return res.status(422).json({ error: 'letter claim check failed: ' + (badL || voiceL || (unsupL[0] && String(unsupL[0].text).slice(0, 120)) || 'unverified') });
     }
     return res.status(200).json({ letter: text, model: j.modelVersion || MODEL, claimsChecked: true });
   } catch (e) {
-    return res.status(502).json({ error: 'writer unavailable' });
+    return res.status(503).json({ code: 'writer_unavailable', error: 'The AI writer is unavailable right now. Everything else still works: your CV, the matches and the standard letter.' });
   }
 }
