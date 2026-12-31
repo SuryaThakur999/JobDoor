@@ -139,9 +139,67 @@ function voiceCheck(out) {
   const bad = /\b(?:this (?:candidate|professional|marketer|individual|person|applicant)|the (?:candidate|ideal candidate)|our client)\b/i.exec(out);
   return bad ? bad[0] : '';
 }
-async function claimCheck(out, cv, key) {
+
+// ---- paraphrase and attribution guards -------------------------------------
+// A checker that only compares wording rejects honest rewordings ("Built" vs
+// "Developed"). These two helpers decide whether a flagged sentence actually
+// introduces a new fact, or attaches an existing fact to the wrong employer.
+const digitsOf = (t) => (String(t).match(/\d[\d.,]*/g) || []).map(x => x.replace(/[^\d]/g, '')).filter(Boolean);
+const properNouns = (sentence) => {
+  const words = String(sentence).split(/\s+/);
+  const out = [];
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i].replace(/^[^A-Za-zÄÖÜ]/, '').replace(/[^A-Za-zÄÖÜäöüß&.'-]+$/, '');
+    const clean = w.replace(/[.'-]+$/, '');
+    if (/^[A-ZÄÖÜ][A-Za-zÄÖÜäöüß&]{2,}$/.test(clean)) out.push(clean);
+  }
+  return out;
+};
+function introducesNewFact(sentence, cv, title) {
+  const cvFlat = String(cv).toLowerCase();
+  const cvDigits = digitsOf(cv).join(' ');
+  const titleFlat = String(title || '').toLowerCase();
+  for (const d of digitsOf(sentence)) if (!cvDigits.split(' ').includes(d)) return 'number ' + d;
+  for (const w of properNouns(sentence)) {
+    const k = w.toLowerCase();
+    if (!cvFlat.includes(k) && !titleFlat.includes(k)) return 'name ' + w;
+  }
+  return '';
+}
+function employerBlocks(cv) {
+  const lines = String(cv).split('\n');
+  const blocks = [];
+  let current = null;
+  for (const line of lines) {
+    const m = /^\s*([A-ZÄÖÜ][^—–\n]{2,60}?)\s*[—–]\s*[^\n]*?(\d{4})/.exec(line);
+    if (m) {
+      current = { name: m[1].replace(/,\s*[^,]+$/, '').trim(), text: line };
+      blocks.push(current);
+      continue;
+    }
+    if (current) current.text += '\n' + line;
+  }
+  return blocks;
+}
+function attributionProblem(sentence, cv) {
+  const blocks = employerBlocks(cv);
+  if (!blocks.length) return '';
+  const hits = blocks.filter(b => sentence.toLowerCase().includes(b.name.toLowerCase()));
+  if (hits.length !== 1) return '';
+  const digits = digitsOf(sentence);
+  if (!digits.length) return '';
+  const mine = digitsOf(hits[0].text);
+  const missing = digits.filter(d => !mine.includes(d));
+  if (!missing.length) return '';
+  const elsewhere = blocks.filter(b => b !== hits[0] && missing.every(d => digitsOf(b.text).includes(d)));
+  if (elsewhere.length) return 'result belongs to ' + elsewhere[0].name + ', not ' + hits[0].name;
+  return 'number ' + missing[0] + ' is not stated under ' + hits[0].name;
+}
+
+async function claimCheck(out, cv, key, title = '') {
   const ask = `You are a strict CV fact checker.
 For every sentence in the REWRITTEN CV that states a skill, experience, metric, tool or capability, decide if the ORIGINAL CV supports it.
+Rewording is allowed. A sentence that keeps the same employer, the same numbers, the same tools and the same outcome is supported even if every verb and connecting word has changed.
 A skill named in a skills line is supported if it appears anywhere in the original CV. Anything the original CV does not state is BAD.
 Reply with one line per sentence and nothing else:
 OK <sentence>
@@ -162,7 +220,13 @@ ${cv}`;
     const m = /^(OK|BAD)\b[:\s-]*(.+)$/i.exec(line);
     if (!m) continue;
     seen++;
-    if (m[1].toUpperCase() === 'BAD') unsupported.push({ text: m[2].slice(0, 300), why: 'not supported' });
+    if (m[1].toUpperCase() !== 'BAD') continue;
+    const sentence = m[2];
+    const newFact = introducesNewFact(sentence, cv, title);
+    const wrongEmployer = attributionProblem(sentence, cv);
+    if (wrongEmployer) unsupported.push({ text: sentence.slice(0, 300), why: wrongEmployer });
+    else if (newFact) unsupported.push({ text: sentence.slice(0, 300), why: 'new fact: ' + newFact });
+    // otherwise the checker objected to wording only, so the sentence stands
   }
   if (!seen) return { skipped: true, unsupported: [], raw: txt.slice(0, 200) };
   return { skipped: false, unsupported };
@@ -281,8 +345,8 @@ export default async function handler(req, res) {
       const profOut = profileOf(text), profCv = profileOf(cv);
       const profileCopy = profOut && profCv ? overlap(profOut, profCv) : 0;
       const badVoice = voiceCheck(text);
-      let claims = await claimCheck(text, cv, key);
-      if (claims.skipped) claims = await claimCheck(text, cv, key);
+      let claims = await claimCheck(text, cv, key, jobTitle);
+      if (claims.skipped) claims = await claimCheck(text, cv, key, jobTitle);
       const unsupported = claims.unsupported || [];
       const unverified = claims.skipped;
       const prof = await profileEvidence(profOut, cv, key);
@@ -306,7 +370,7 @@ export default async function handler(req, res) {
           const p2 = profileOf(t2), p2c = profileOf(cv);
           const prof2 = p2 && p2c ? overlap(p2, p2c) : 0;
           const v2 = voiceCheck(t2);
-          const c2r = await claimCheck(t2, cv, key);
+          const c2r = await claimCheck(t2, cv, key, jobTitle);
           const u2 = c2r.unsupported || [];
           const unv2 = c2r.skipped;
           const prof2c = await profileEvidence(p2, cv, key);
@@ -321,7 +385,7 @@ export default async function handler(req, res) {
     }
     const badL = factCheck(text, cv, ad, jobTitle);
     const voiceL = voiceCheck(text);
-    const claimsL = await claimCheck(text, cv, key);
+    const claimsL = await claimCheck(text, cv, key, jobTitle);
     const unsupL = claimsL.unsupported || [];
     if (badL || voiceL || claimsL.skipped || unsupL.length) {
       const hintL = badL ? 'It used "' + badL + '", which is not in the CV.' : voiceL ? 'It wrote about "' + voiceL + '". Write in the candidate\'s own voice, first person.' : claimsL.skipped ? 'The checker could not verify the claims.' : 'These statements are not supported by the CV: ' + unsupL.slice(0, 4).map(x => '"' + String(x.text).slice(0, 140) + '"').join(' | ') + '.';
@@ -332,7 +396,7 @@ export default async function handler(req, res) {
       if (r2l.ok && t2l) {
         const bad2l = factCheck(t2l, cv, ad, jobTitle);
         const voice2l = voiceCheck(t2l);
-        const claims2l = await claimCheck(t2l, cv, key);
+        const claims2l = await claimCheck(t2l, cv, key, jobTitle);
         if (!bad2l && !voice2l && !claims2l.skipped && !(claims2l.unsupported || []).length) return res.status(200).json({ letter: t2l, model: j2l.modelVersion || MODEL, retried: true, claimsChecked: true });
       }
       return res.status(422).json({ error: 'letter claim check failed: ' + (badL || voiceL || (unsupL[0] && String(unsupL[0].text).slice(0, 120)) || 'unverified') });

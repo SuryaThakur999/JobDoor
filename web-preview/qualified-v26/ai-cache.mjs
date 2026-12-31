@@ -40,6 +40,45 @@ function showLimit(text) {
   document.body.appendChild(bar);
 }
 
+
+// The PDF in the kit carries the letter the model wrote, while the box on the
+// page is the editable template draft. Show the PDF letter next to it, labelled,
+// so nobody reviews one text and downloads another.
+const letterByTitle = new Map();
+function showPdfLetter() {
+  const entry = [...letterByTitle.values()][letterByTitle.size - 1];
+  if (!entry) return;
+  // smallest element that names the cover letter draft and contains a textarea
+  let host = null;
+  for (const el of document.querySelectorAll('div,section,form')) {
+    if (!/Cover letter draft/i.test(el.textContent || '')) continue;
+    const ta = el.querySelector('textarea');
+    if (!ta) continue;
+    if (!host || el.textContent.length < host.textContent.length) host = el;
+  }
+  if (!host) return;
+  const ta = host.querySelector('textarea');
+  if (!ta || !ta.parentElement) return;
+  let block = host.querySelector('[data-jd-pdf-letter]');
+  if (!block) {
+    block = document.createElement('div');
+    block.setAttribute('data-jd-pdf-letter', '1');
+    Object.assign(block.style, { border: '1px solid rgba(10,12,17,.10)', borderRadius: '12px', padding: '12px 14px', margin: '10px 0', background: '#f8fafd', fontSize: '13.5px', lineHeight: '1.55', color: '#3b4250', whiteSpace: 'pre-wrap' });
+    const head = document.createElement('p');
+    head.textContent = 'This is the letter inside your PDF. The box below is your editable draft and is not the file.';
+    Object.assign(head.style, { margin: '0 0 8px', fontWeight: '640', color: '#0a0c11', fontSize: '13px' });
+    const body = document.createElement('div');
+    body.setAttribute('data-jd-pdf-letter-body', '1');
+    block.append(head, body);
+    ta.parentElement.insertBefore(block, ta);
+  }
+  const body = block.querySelector('[data-jd-pdf-letter-body]');
+  if (body && body.textContent !== entry) body.textContent = entry;
+}
+if (typeof document !== 'undefined') {
+  new MutationObserver(() => showPdfLetter()).observe(document.documentElement, { childList: true, subtree: true });
+}
+
 const original = window.fetch.bind(window);
 window.fetch = async function (input, init) {
   const url = typeof input === 'string' ? input : (input && input.url) || '';
@@ -62,7 +101,10 @@ window.fetch = async function (input, init) {
   if (res.ok) {
     try {
       const data = await res.clone().json();
-      if (data && (data.letter || data.cv)) { store[key] = { at: Date.now(), data }; save(store); }
+      if (data && (data.letter || data.cv)) {
+        store[key] = { at: Date.now(), data }; save(store);
+        if (data.letter) { letterByTitle.set(key, data.letter); setTimeout(showPdfLetter, 50); }
+      }
     } catch {}
   }
   return res;
