@@ -322,6 +322,67 @@ function factCheck(out, cv, ad, title = '', company = '') {
   }
   return '';
 }
+
+// ---- the hiring panel gate ------------------------------------------------
+// The /hiring-panel skill (Alex Chen, MIT) runs seven reviewers per resume.
+// Running seven live reviewers on every CV would cost more than writing it, so
+// the panel's own criteria are encoded here as one deterministic review with a
+// pass mark. Same questions, no extra model calls, and a failing CV is sent
+// back to the writer with the panel's notes, the way a real panel would.
+function panelReview(out, cv, ad, title = '', company = '') {
+  const lines = String(out).split('\n').map(l => l.trim());
+  const nonEmpty = lines.filter(Boolean);
+  const L = x => String(x || '').toLowerCase();
+  const cvL = L(cv), adL = L(ad);
+  const num = /\d/;
+  const fails = [];
+  const award = (role, item, points, ok, note) => { if (!ok) fails.push({ role, item, points, note }); return ok ? points : 0; };
+  let score = 0;
+
+  // the automated screen
+  const heads = ['PROFILE', 'CORE SKILLS', 'PROFESSIONAL EXPERIENCE', 'EDUCATION'].filter(h => out.includes(h));
+  const jobs = lines.filter(l => /—.*\(\d{4}.*\d{4}\)/.test(l));
+  score += award('screen', 'structure', 12, heads.length === 4 && jobs.length >= 2, `${heads.length}/4 headings, ${jobs.length} dated roles`);
+  const head6 = nonEmpty.slice(0, 6).join(' ');
+  score += award('screen', 'contact line', 6, /@|\+\d|linkedin|github|\bwww\.|https?:/.test(head6), 'no email, phone or link in the first lines');
+  score += award('screen', 'length', 6, out.length >= 900 && out.length <= 2600, `${out.length} characters`);
+  const terms = ['lifecycle','crm','segmentation','a/b','hubspot','email','reactivation','win-back','subscription','reporting','conversion','projekt','event','budget','asana','office','dienstleister','sql','python','tableau','analytics'];
+  const supported = terms.filter(t => cvL.includes(t));
+  const covered = supported.filter(t => L(out).includes(t));
+  score += award('screen', 'ad terms', 12, supported.length === 0 || covered.length >= Math.ceil(supported.length * 0.8), `${covered.length}/${supported.length} supported terms`);
+  const filler = ['passionate','dynamic','leverage','results-driven','synergy','proactive','detail-oriented','go-getter','holistic','robust','seamless','extensive experience','various','etc.'];
+  const foundFiller = filler.filter(f => L(out).includes(f));
+  score += award('screen', 'no filler', 8, foundFiller.length === 0, 'filler: ' + foundFiller.join(', '));
+
+  // the hiring manager
+  const topThird = nonEmpty.slice(0, 15).join(' ').toLowerCase();
+  const topTerms = supported.filter(t => topThird.includes(t));
+  score += award('manager', 'top third answers the ad', 10, topTerms.length >= 2, `${topTerms.length} ad terms in the first 15 lines`);
+  const roleBlocks = String(out).split(/\n(?=[A-ZÄÖÜ][^\n]{2,60}\s*[—–]\s*[^\n]*\(\d{4})/).slice(1);
+  const rolesWithNumber = roleBlocks.filter(b => (b.split('\n').filter(l => /^\s*[-•]/.test(l))).some(l => num.test(l)));
+  score += award('manager', 'every role shows a result', 12, roleBlocks.length > 0 && rolesWithNumber.length === roleBlocks.length, `${rolesWithNumber.length}/${roleBlocks.length} roles carry a number`);
+
+  // the other applicant, and the CEO
+  const bullets = lines.filter(l => /^\s*[-•]/.test(l));
+  const numBullets = bullets.filter(b => num.test(b));
+  score += award('applicant', 'stands apart', 10, bullets.length > 0 && numBullets.length / bullets.length >= 0.6, `${numBullets.length}/${bullets.length} bullets carry a number`);
+  const prof = profileOf(out);
+  score += award('ceo', 'shows impact', 8, num.test(prof) || /(grew|cut|reduced|lifted|built|delivered|ran|led|launched|introduced|rebuilt)/i.test(prof), 'profile states no concrete outcome');
+
+  // the recruiter, reading only the top
+  score += award('recruiter', 'evidence up top', 6, nonEmpty.slice(0, 12).some(l => num.test(l)), 'no number in the first 12 lines');
+
+  // the teammate: only judged when the CV itself mentions working with people
+  const peopleInCv = /(stakeholder|team|client|colleague|manager|volunteer|dienstleister)/i.test(cv);
+  const peopleInOut = /(stakeholder|team|client|colleague|manager|volunteer|dienstleister)/i.test(out);
+  score += award('teammate', 'works with people', 5, !peopleInCv || peopleInOut, 'the CV mentions people, the rewrite does not');
+
+  // house rule: never third person
+  score += award('panel', 'own voice', 5, !/\b(this candidate|the candidate|the applicant)\b/i.test(out), 'third-person wording');
+
+  return { score, threshold: 85, fails };
+}
+
 export default async function handler(req, res) {
   const origin = req.headers.origin || '';
   res.setHeader('Access-Control-Allow-Origin', ALLOW.includes(origin) ? origin : ALLOW[0]);
@@ -378,8 +439,10 @@ export default async function handler(req, res) {
         const realMissing = prof.missing.filter(m => introducesNewFact(m, cv, jobTitle + ' ' + company));
         prof = realMissing.length ? { ok: false, missing: realMissing } : { ok: true, missing: [] };
       }
-      if (bad || badVoice || unverified || !prof.ok || text.length < 400 || tooSimilar > 0.8 || profileLifted || unsupported.length) {
-        const hint = !prof.ok ? 'These PROFILE sentences are not supported by a line of the CV, so remove them or replace them with a statement the CV supports: ' + prof.missing.slice(0, 4).map(x => '"' + x + '"').join(' | ') + '.' : unverified ? 'The checker could not verify your claims. Keep every statement to a fact the CV states in a single line.' : bad ? 'Your previous answer failed this check: it used "' + bad + '", which is not in the CV. Use only wording and facts from the CV.' : badVoice ? 'Your previous answer wrote about "this candidate" or "the candidate". Write in the CV\'s own voice, never in the third person.' : unsupported.length ? 'These sentences are not supported by the CV, so remove or rewrite them: ' + unsupported.slice(0, 6).map(x => '"' + String(x.text).slice(0, 160) + '"').join(' | ') + '. Every statement must trace to a line of the CV.' : profileLifted ? 'Your previous PROFILE paragraph copied the CV almost word for word. Write the PROFILE as two or three new sentences of your own that answer this ad, using only facts the CV states.' : 'Your previous answer copied the CV too closely. Rewrite the profile and the bullets in different words.';
+      const panel = panelReview(text, cv, ad, jobTitle, company);
+      const panelFailed = panel.score < panel.threshold;
+      if (bad || badVoice || unverified || !prof.ok || text.length < 400 || tooSimilar > 0.8 || profileLifted || unsupported.length || panelFailed) {
+        const hint = !prof.ok ? 'These PROFILE sentences are not supported by a line of the CV, so remove them or replace them with a statement the CV supports: ' + prof.missing.slice(0, 4).map(x => '"' + x + '"').join(' | ') + '.' : unverified ? 'The checker could not verify your claims. Keep every statement to a fact the CV states in a single line.' : bad ? 'Your previous answer failed this check: it used "' + bad + '", which is not in the CV. Use only wording and facts from the CV.' : badVoice ? 'Your previous answer wrote about "this candidate" or "the candidate". Write in the CV\'s own voice, never in the third person.' : unsupported.length ? 'These sentences are not supported by the CV, so remove or rewrite them: ' + unsupported.slice(0, 6).map(x => '"' + String(x.text).slice(0, 160) + '"').join(' | ') + '. Every statement must trace to a line of the CV.' : profileLifted ? 'Your previous PROFILE paragraph copied the CV almost word for word. Write the PROFILE as two or three new sentences of your own that answer this ad, using only facts the CV states.' : panelFailed ? 'A hiring panel read your answer and would not pass it (' + panel.score + '/100). Fix these without inventing anything: ' + panel.fails.map(f => f.item + ' (' + f.note + ')').join('; ') + '.' : 'Your previous answer copied the CV too closely. Rewrite the profile and the bullets in different words.';
         for (const temp of [0.6, 0.85]) {
         const g2 = await chat(cvPrompt(jobTitle, company, ad, cv) + '\n\nCORRECTION FROM THE CHECKER: ' + hint + '\nStart the PROFILE from this sentence of the CV and re-word it: "' + (profileOf(cv).split(/(?<=\.)\s+/)[0] || '').slice(0, 300) + '". Keep every other sentence tied to a line of the CV.', { temperature: temp, maxTokens: 2400 });
         const t2 = g2.ok ? g2.text : '';
@@ -394,14 +457,15 @@ export default async function handler(req, res) {
           const u2 = c2r.unsupported || [];
           const unv2 = c2r.skipped;
           const prof2c = await profileEvidence(p2, cv, key);
-          if (!bad2 && !v2 && !unv2 && prof2c.ok && !u2.length && t2.length >= 400 && sim2 <= 0.8 && !lifted2) { if (verifiedCache.size > 200) verifiedCache.clear(); verifiedCache.set(ck, t2); return res.status(200).json({ cv: t2, model: g2.model || MODEL, retried: true, overlap: Number(sim2.toFixed(2)), profileOverlap: Number(prof2.toFixed(2)), claimsChecked: !c2r.skipped }); }
+          const panel2 = panelReview(t2, cv, ad, jobTitle, company);
+          if (!bad2 && !v2 && !unv2 && prof2c.ok && !u2.length && t2.length >= 400 && sim2 <= 0.8 && !lifted2 && panel2.score >= panel2.threshold) { if (verifiedCache.size > 200) verifiedCache.clear(); verifiedCache.set(ck, t2); return res.status(200).json({ cv: t2, panel: panel2.score, model: g2.model || MODEL, retried: true, overlap: Number(sim2.toFixed(2)), profileOverlap: Number(prof2.toFixed(2)), claimsChecked: !c2r.skipped }); }
         }
         }
-        return res.status(422).json({ error: bad ? 'fact check failed on ' + bad : badVoice ? 'third-person voice' : !prof.ok ? 'profile claim without a CV line: ' + String(prof.missing[0] || '').slice(0, 120) : unverified ? 'claims could not be verified' : unsupported.length ? 'unsupported claim: ' + String(unsupported[0].text).slice(0, 120) : tooSimilar > 0.8 ? 'rewrite was a copy of the CV' : profileLifted ? 'profile was copied from the CV' : 'rewrite too short' });
+        return res.status(422).json({ error: bad ? 'fact check failed on ' + bad : badVoice ? 'third-person voice' : !prof.ok ? 'profile claim without a CV line: ' + String(prof.missing[0] || '').slice(0, 120) : unverified ? 'claims could not be verified' : unsupported.length ? 'unsupported claim: ' + String(unsupported[0].text).slice(0, 120) : tooSimilar > 0.8 ? 'rewrite was a copy of the CV' : profileLifted ? 'profile was copied from the CV' : panelFailed ? 'panel score ' + panel.score + '/100: ' + panel.fails.map(f => f.item).slice(0, 3).join(', ') : 'rewrite too short' });
       }
       if (verifiedCache.size > 200) verifiedCache.clear();
       verifiedCache.set(ck, text);
-      return res.status(200).json({ cv: text, model: j.modelVersion || MODEL, overlap: Number(overlap(text, cv).toFixed(2)), profileOverlap: Number(profileCopy.toFixed(2)), claimsChecked: !claims.skipped });
+      return res.status(200).json({ cv: text, panel: panel.score, model: j.modelVersion || MODEL, overlap: Number(overlap(text, cv).toFixed(2)), profileOverlap: Number(profileCopy.toFixed(2)), claimsChecked: !claims.skipped });
     }
     const badL = factCheck(text, cv, ad, jobTitle, company);
     const voiceL = voiceCheck(text);
