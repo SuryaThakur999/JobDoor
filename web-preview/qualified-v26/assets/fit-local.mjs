@@ -431,7 +431,8 @@ function meetsRestrictedCredential(requirements,notes){
   return idPass&&!relevant.some(x=>clearanceAbsent.test(x)&&!/(?:no (?:active|current|existing)|do not (?:currently )?hold)/iu.test(x))&&(hasActive||!existing&&clearanceObtain.test(line)&&canGet);
  });
 }
-function fitOne(job,ctx,base,scope){
+function fitOne(job,ctx,base,scope,lang){
+ const L=(en,de)=>lang==='de'?de:en;
  const bits=postingBits(job),body=flat(qualificationsText(job)),titleStage=adStage(job.title);
  const studentContract=/\b(?:part.time (?:position|role) for (?:currently )?(?:enrolled )?(?:university |engineering )?students?|student (?:employment|work.study) (?:position|role)|(?:this (?:role|position) is|we are hiring) (?:a |an )?(?:working student|student worker)|(?:position|opening|appointment) (?:is )?(?:only )?(?:for|open to) (?:currently )?(?:enrolled|matriculated) (?:university |engineering )?students|student opportunity|employment as (?:a )?(?:working )?student|in teilzeit neben dem studium|werkstudier·?end\w*|studienbegleitend\w* (?:tätigkeit|beschäftigung)|neben deinem studium)\b/iu;
  const requiredEnrollment=bits.find(x=>!x.optional&&/\b(?:currently (?:enrolled|matriculated)|current (?:university |college |degree )?enrollment|registered (?:as a student|at a university)|immatriku\w*|du studierst|eingeschriebene?r? student\w*)\b/iu.test(x.line)&&(x.mandatory||/\b(?:for (?:currently )?enrolled|must|required|voraussetzung|du studierst|du bist)\b/i.test(x.line)));
@@ -569,9 +570,9 @@ function fitOne(job,ctx,base,scope){
  const engineeringCv=(ctx.primary[0]?.[0]==='process'&&ctx.primary[0][1]>=4)||technicalField.test(ctx.educationText||'')&&ctx.actions.length>=2&&ctx.primary.some(([k,v])=>k==='process'&&v>=4);
  const incompleteStudentDuty=!occupationProof&&!dutyMatches.length&&studentPosting&&ctx.enrolled&&engineeringCv&&!excludedDomain.test(job.title)&&(technicalField.test(job.title)||technicalDepartment||fieldRequirement||fieldAssignment);
  if(!occupationProof){
-  if(incompleteStudentDuty)reviews.push({code:'unverified-duties',quote:'This local student listing points to a technical field, but the posting did not give enough recognisable job duties to establish a match. Check the original job responsibilities.'});
+  if(incompleteStudentDuty)reviews.push({code:'unverified-duties',quote:L('This local student listing points to a technical field, but the posting did not give enough recognisable job duties to establish a match. Check the original job responsibilities.','Diese studentische Stelle zeigt in eine technische Richtung, aber die Anzeige nennt zu wenige erkennbare Aufgaben für einen Abgleich. Prüfe die Aufgaben in der Originalanzeige.')});
   else {
-   if(studentPosting&&hasTechnicalDuty&&!excludedDomain.test(job.title)&&(ctx.primary[0]?.[0]==='process'||dutyMatches.length))return {state:'review',job,gate:'occupation-evidence',showSourceLink:true,reasons:[{code:ctx.enrolled?'role-evidence':'enrolment',quote:ctx.enrolled?'The checker found technical student duties but could not verify enough matches in the CV’s work or projects.':'Current enrollment could not be confirmed from the CV.'}]};
+   if(studentPosting&&hasTechnicalDuty&&!excludedDomain.test(job.title)&&(ctx.primary[0]?.[0]==='process'||dutyMatches.length))return {state:'review',job,gate:'occupation-evidence',showSourceLink:true,reasons:[{code:ctx.enrolled?'role-evidence':'enrolment',quote:ctx.enrolled?L('The checker found technical student duties but could not verify enough matches in the CV’s work or projects.','Der Abgleich fand technische studentische Aufgaben, konnte aber nicht genug Übereinstimmungen in deinem Lebenslauf bestätigen.'):L('Current enrollment could not be confirmed from the CV.','Die aktuelle Immatrikulation ließ sich aus dem Lebenslauf nicht bestätigen.')}]};
    const cvFam=(ctx.primary||[]).slice(0,2).map(x=>x[0]);
    const wordSet=x=>new Set(String(x||'').toLowerCase().split(/[^a-zäöüß0-9+#.]+/).filter(w=>w.length>3));
    const jobWords=wordSet(job.title);const titleHit=(ctx.work||[]).some(w=>[...wordSet(w.title)].some(x=>jobWords.has(x)));
@@ -580,7 +581,7 @@ function fitOne(job,ctx,base,scope){
    const covRatio=covTotal?baseLen/covTotal:0;
    const strongEvidence=baseLen>=3||(baseLen>=2&&covRatio>=0.5);
    const famHit=cvFam.length&&(raw.some(r=>cvFam.includes(r.id))||titleHit);
-   if(strongEvidence&&(unknownFamily||famHit))return {state:'review',job,reasons:[{code:'partial-evidence',quote:`Partial overlap with your CV: ${baseLen} of the ${covTotal||baseLen} requirements this ad lists. Read the duties before applying.`}]};
+   if(strongEvidence&&(unknownFamily||famHit))return {state:'review',job,reasons:[{code:'partial-evidence',quote:L(`Your CV covers ${baseLen} of the ${covTotal||baseLen} requirements this ad lists. Read the duties before applying.`,`Dein Lebenslauf deckt ${baseLen} von ${covTotal||baseLen} Anforderungen dieser Anzeige ab. Lies die Aufgaben, bevor du dich bewirbst.`)}]};
    {
     // Nothing above could prove the occupation, but the user asked to see why, not a silent zero.
     // Rank the closest listings by how much of the ad the CV actually evidences.
@@ -595,17 +596,18 @@ function fitOne(job,ctx,base,scope){
     const techTitle=technicalField.test(job.title)||/\b(?:engineer|engineering|scientist|developer|architect|devops|sre|machine learning)\b/i.test(job.title);
     const cvTechnical=Boolean(ctx.primary[0]&&ctx.primary[0][0]==='process');
     if((techTitle&&!cvTechnical)||((base?.matched?.length||0)<2&&!titleOverlap))return {state:'ignore',job,gate:'occupation-evidence'};
-    const gapPhrase=gapList.length?` It also asks for ${gapList.join(', ')}.`:'';
+    const gapPhrase=gapList.length?L(` It also asks for ${gapList.join(', ')}.`,` Zusätzlich verlangt sie ${gapList.join(', ')}.`):'';
     const quote=base?.matched?.length
-      ? (covT<=1?`The only requirement term this ad lists appears in your CV.${gapPhrase}`:`${covN} of ${covT} requirement terms in this ad appear in your CV.${gapPhrase}`)
-      : `No requirement in this ad matches your CV yet${titleOverlap?' beyond the job title':''}. It is listed only because the role is open in this market.`;
+      ? (covT<=1?L(`The only requirement term this ad lists appears in your CV.${gapPhrase}`,`Der einzige Anforderungsbegriff dieser Anzeige steht in deinem Lebenslauf.${gapPhrase}`)
+        :L(`${covN} of ${covT} requirement terms in this ad appear in your CV.${gapPhrase}`,`${covN} von ${covT} Anforderungsbegriffen dieser Anzeige stehen in deinem Lebenslauf.${gapPhrase}`))
+      : L(`No requirement in this ad matches your CV yet${titleOverlap?' beyond the job title':''}. It is listed only because the role is open in this market.`,`Noch keine Anforderung dieser Anzeige passt zu deinem Lebenslauf${titleOverlap?' außer dem Berufstitel':''}. Sie erscheint nur, weil die Stelle in diesem Markt offen ist.`);
     return {state:'review',job,gate:'near-miss',nearScore,reasons:[{code:'near-miss',quote}]};
    }
-   return {state:'review',job,reasons:[{code:'role-evidence',quote:'This job family has not been confidently mapped. Review its duties before applying.'}]};
+   return {state:'review',job,reasons:[{code:'role-evidence',quote:L('This job family has not been confidently mapped. Review its duties before applying.','Diese Tätigkeitsfamilie ließ sich nicht sicher zuordnen. Prüfe die Aufgaben, bevor du dich bewirbst.')}]};
   }
  }
- if(stage==='exec'&&!ctx.leadership)return {state:'review',job,reasons:[{code:'level',quote:'This role asks for department or executive leadership, beyond the scope evidenced in the CV.'}]};
- if(stage==='lead'&&!["lead","exec"].includes(ctx.stage))return {state:'review',job,reasons:[{code:'level',quote:'Staff, principal or team-level responsibility is not established by the CV.'}]};
+ if(stage==='exec'&&!ctx.leadership)return {state:'review',job,reasons:[{code:'level',quote:L('This role asks for department or executive leadership, beyond the scope evidenced in the CV.','Diese Stelle verlangt Abteilungs- oder Geschäftsleitung, mehr als dein Lebenslauf belegt.')}]};
+ if(stage==='lead'&&!["lead","exec"].includes(ctx.stage))return {state:'review',job,reasons:[{code:'level',quote:L('Staff, principal or team-level responsibility is not established by the CV.','Personal- oder Teamverantwortung auf dieser Ebene belegt dein Lebenslauf nicht.')}]};
  if((stage==='student'||requiredEnrollment)&&!ctx.enrolled)hardChecks.push({code:'enrolment',quote:'Current enrollment could not be confirmed from the CV.'});
  if(ctx.prefersStudent&&!['student','intern'].includes(stage))return {state:'ignore',job,gate:'candidate-student-scope'};
  if(stage==='intern'&&ctx.stage!=='intern'&&!ctx.prefersStudent&&!ctx.enrolled&&ctx.work.length>1)return {state:'ignore',job};
@@ -751,9 +753,9 @@ export function compatiblePlace(job,scope){
 export function diagnoseFitStages(jobs,cv,scope={},base=[]){
  const ctx=fitContext(cv),lookup=new Map(base.map(x=>[x.job.url,x]));return {received:jobs.length,states:jobs.map((job,index)=>{const r=fitOne(job,ctx,lookup.get(job.url),scope);return {index,state:r.state,gate:r.gate||((r.reasons||[]).map(x=>x.code).sort().join('|'))||r.state};})};
 }
-export function localFit(jobs,cv,base=[],scope={}){
+export function localFit(jobs,cv,base=[],scope={},lang='en'){
  const ctx=fitContext(cv), lookup=new Map(base.map(x=>[x.job.url,x]));
- const items=jobs.map(j=>fitOne(j,ctx,lookup.get(j.url),scope));
+ const items=jobs.map(j=>fitOne(j,ctx,lookup.get(j.url),scope,lang));
  const ranked=items.filter(x=>x.state==='core').map(x=>x.match).sort((a,b)=>b.rank-a.rank||(b.job.posted||0)-(a.job.posted||0)||a.job.title.localeCompare(b.job.title));
  const review=items.filter(x=>x.state==='review');
  const usual=review.filter(x=>x.gate!=='unverified-duties'&&x.gate!=='near-miss');
