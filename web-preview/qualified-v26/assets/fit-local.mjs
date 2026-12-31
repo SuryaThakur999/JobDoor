@@ -20,6 +20,7 @@ function singleStage(s){for(const [k,re] of Object.entries(stages))if(re.test(s)
 function chooseStage(s){return singleStage(flat(s));}
 function adStage(s){s=flat(s);const dual=s.match(/^(?:([\p{L} -]{2,32})\s*(?:\/|\bor\b|\boder\b)\s*((?:senior|staff|principal|director|head of)[\p{L} -]{0,32})|((?:senior|staff|principal)[\p{L} -]{0,32})\s*(?:\/|\bor\b|\boder\b)\s*([\p{L} -]{2,32}))[, :]/iu);return dual?'mid':chooseStage(s);}
 const ACT=/^\s*(?:[-•*]\s*)?(?:(?:I|We|Ich|Wir)\s+)?(?:verified|logged|tracked|compiled|escalated|updated|confirmed|corresponded|followed up|mapped|recherchier\w*|untersucht\w*|verglich\w*|bewertet\w*|prüft\w*|koordinier\w*|kommunizier\w*|informierte\w*|plante\w*|vereinbarte\w*|wertete\w*|berichtete\w*|bereitete\w*|fasste\w*|glich\w*|erfasst\w*|klärte\w*|stimmte\w*|verfolgt\w*|überwacht\w*|pflegt\w*|meldete\w*|built|analy[sz]ed|authored|led|ran|owned|coordinated|designed|investigated|managed|reviewed|created|conducted|developed|engineered|maintained|implemented|operated|documented|wrote|prepared|performed|completed|coached|mentored|directed|supervised|administered|supported|delivered|introduced|processed|established|tested|organized|opened|moderated|worked|monitored|modeled|provisioned|configured|deployed|reconciled|resolved|triaged|inventoried|imaged|enrolled devices|konfigurier\w*|installier\w*|inventarisier\w*|übersetz\w*|überprüf\w*|erstellt\w*|entwickel\w*|analysier\w*|unterstütz\w*|bearbeit\w*|pflegt\w*|testet\w*|organisiert\w*|optimier\w*|verantwort\w*|leit\w*|führ\w*|modellier\w*)\b/iu;
+const dutyProse=t=>{const s=flat(t);if(s.length<26||s.length>460)return false;if(/^(?:the company|we are|we're|our |about |references?|available|company:|about us)/i.test(s))return false;if(/@|https?:|www\.|linkedin\.com|\+\d{2}/i.test(s))return false;const w=s.split(/\s+/);if(w.length<6)return false;return w.filter(x=>/^[a-zäöüß][a-zäöüß'’-]*$/.test(x)).length>=3;};
 const headings={work:/^(?:work experience|employment history|professional experience|experience|berufserfahrung|praxiserfahrung|arbeitserfahrung|beruflicher werdegang)$/i,project:/^(?:projects?|selected projects?|portfolio|projekte|studienprojekte)$/i,stop:/^(?:profile|profil|summary|skills|technical skills|competencies|kenntnisse|education|studium|ausbildung|languages?|sprachen|certifications?|training|zertifikate)$/i};
 const DATE=/\b((?:19|20)\d{2})(?:[-/.](0?[1-9]|1[0-2]))?\s*(?:[-–—−]|to|through|until|bis)\s*(?:((?:19|20)\d{2})(?:[-/.](0?[1-9]|1[0-2]))?|(present|current|now|heute|laufend|aktuell))\b/i;
 const monthsDate=/\b(Jan(?:uary|uar)?|Feb(?:ruary|ruar)?|Mar(?:ch)?|Mär(?:z)?|Apr(?:il)?|May|Mai|Jun(?:e|i)?|Jul(?:y|i)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Okt(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|Dez(?:ember)?)\.?\s+((?:19|20)\d{2})/giu;
@@ -31,7 +32,7 @@ const datedOperationsRole=/\b(?:order (?:management|operations|administration|pr
 const langNames={en:/\b(english|englisch)\b/i,de:/\b(german|deutsch(?:kenntnisse)?)\b/i,nl:/\b(dutch|nederlands|niederländisch)\b/i,fr:/\b(french|français|franzo?sisch|französisch)\b/i,es:/\b(spanish|español|spanisch)\b/i,it:/\b(italian|italiano|italienisch)\b/i,pl:/\b(polish|polski|polnisch)\b/i};
 const points={A1:1,A2:2,B1:3,B2:4,C1:5,C2:6};
 export function fitContext(cv,now=new Date()){
- const lines=split(cv);let section='',cur=null;const work=[],actions=[],projects=[],languages={};const nowM=now.getUTCFullYear()*12+now.getUTCMonth();
+ const lines=split(cv);let section='',cur=null;const work=[],actions=[],projects=[],languages={},relaxed=[];const nowM=now.getUTCFullYear()*12+now.getUTCMonth();
  for(let i=0;i<lines.length;i++){
   const row=lines[i],heading=row.replace(/[:\s]+$/,'');
   if(headings.work.test(heading)){section='work';cur=null;continue;}
@@ -59,7 +60,10 @@ export function fitContext(cv,now=new Date()){
    cur=null;if(!nearby)continue;
    const start=Number(dates[1])*12+(Number(dates[2])||12)-1;
    const end=dates[5]?nowM:Number(dates[3])*12+(Number(dates[4])||1)-1;
-   if(end>start&&end<=nowM&&start>=1970*12){cur={title:nearby,start,end,actions:[]};work.push(cur);}
+   if(end>start&&end<=nowM&&start>=1970*12){cur={title:nearby,start,end,actions:[]};work.push(cur);
+    const tail=flat(dateAfter).replace(/^[\s:–—,|·-]+/,'');
+    if(dutyProse(tail)){actions.push(tail);cur.actions.push(tail);}
+   }
    continue;
   }
   if((section==='work'||section==='project')&&ACT.test(row)&&row.length>=26){
@@ -67,7 +71,9 @@ export function fitContext(cv,now=new Date()){
    while(i+1<lines.length&&whole.length<380&&!/[.!?;]$/.test(whole)&&!/^[•*–-]\s/.test(lines[i+1])&&!ACT.test(lines[i+1])&&!headings.work.test(lines[i+1])&&!headings.project.test(lines[i+1])&&!headings.stop.test(lines[i+1])&&!DATE.test(dateLine(lines[i+1]))&&!/fictional qa specimen|example\.invalid/i.test(lines[i+1]))whole+=' '+lines[++i];
    const line=whole.replace(/^[•*–-]\s*/,'');if(section==='work'){actions.push(line);cur?.actions.push(line);}else projects.push(line);
   }
+  else if(section==='work'&&cur&&dutyProse(row)){relaxed.push({cur,line:flat(row).replace(/^[•*–-]\s*/,'')});}
  }
+ for(const w of work){if(!w.actions.length){const got=relaxed.filter(p=>p.cur===w).map(p=>p.line);if(got.length){w.actions.push(...got);actions.push(...got);}}}
  const body=lines.join('\n');const eduRows=[];let inEdu=false;for(const x of lines){const h=x.replace(/[:\s]+$/,'');if(/^(?:education|studium|ausbildung|education and training|akademische ausbildung|studium und ausbildung)$/iu.test(h)){inEdu=true;continue;}if(headings.stop.test(h)||headings.project.test(h)||headings.work.test(h)){inEdu=false;continue;}if(inEdu)eduRows.push(x);}
  const degree=/\b(?:bsc|beng|bachelor|msc|master|diplom|studiengang|degree program)\b/i, continuing=/\b(?:present|in progress|ongoing|heute|laufend|aktuell)\b/i;
  const degreeRows=eduRows.filter((x,i)=>degree.test(x)&&!ACT.test(x)&&[x,eduRows[i-1],eduRows[i+1]].filter(Boolean).some(y=>continuing.test(y)&&!ACT.test(y)));const enrolled=(degreeRows.length>0||/(?:\b(?:currently enrolled|currently a (?:university|college) student|aktuell immatrikuliert|derzeit immatrikuliert|currently pursuing)|\b(?:expected graduation|abschluss geplant)\b)/i.test(body))&&!/\b(?:not (?:currently )?enrolled|no longer enrolled|nicht (?:mehr )?immatrikuliert)\b/i.test(body);
@@ -566,6 +572,15 @@ function fitOne(job,ctx,base,scope){
   if(incompleteStudentDuty)reviews.push({code:'unverified-duties',quote:'This local student listing points to a technical field, but the posting did not give enough recognisable job duties to establish a match. Check the original job responsibilities.'});
   else {
    if(studentPosting&&hasTechnicalDuty&&!excludedDomain.test(job.title)&&(ctx.primary[0]?.[0]==='process'||dutyMatches.length))return {state:'review',job,gate:'occupation-evidence',showSourceLink:true,reasons:[{code:ctx.enrolled?'role-evidence':'enrolment',quote:ctx.enrolled?'The checker found technical student duties but could not verify enough matches in the CV’s work or projects.':'Current enrollment could not be confirmed from the CV.'}]};
+   const cvFam=(ctx.primary||[]).slice(0,2).map(x=>x[0]);
+   const wordSet=x=>new Set(String(x||'').toLowerCase().split(/[^a-zäöüß0-9+#.]+/).filter(w=>w.length>3));
+   const jobWords=wordSet(job.title);const titleHit=(ctx.work||[]).some(w=>[...wordSet(w.title)].some(x=>jobWords.has(x)));
+   const baseLen=(base?.matched?.length||0);
+   const covTotal=Number(base?.coverage?.total)||0;
+   const covRatio=covTotal?baseLen/covTotal:0;
+   const strongEvidence=baseLen>=3||(baseLen>=2&&covRatio>=0.5);
+   const famHit=cvFam.length&&(raw.some(r=>cvFam.includes(r.id))||titleHit);
+   if(strongEvidence&&(unknownFamily||famHit))return {state:'review',job,reasons:[{code:'partial-evidence',quote:`Partial overlap with your CV: ${baseLen} of the ${covTotal||baseLen} requirements this ad lists. Read the duties before applying.`}]};
    if(!unknownFamily||!base?.matched?.length||base.matched.length<3)return {state:'ignore',job,gate:'occupation-evidence'};
    return {state:'review',job,reasons:[{code:'role-evidence',quote:'This job family has not been confidently mapped. Review its duties before applying.'}]};
   }
