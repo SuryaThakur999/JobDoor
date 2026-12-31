@@ -122,15 +122,46 @@ CV:
 ${cv}`;
 }
 function overlap(out, cv) {
-  const norm = s => s.toLowerCase().replace(/[^a-z0-9äöüß ]+/g, ' ').split(/\s+/).filter(Boolean);
+  const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9äöüß ]+/g, ' ').split(/\s+/).filter(Boolean);
   const a = norm(cv), b = norm(out);
-  if (b.length < 50) return 1;
+  if (b.length < 8) return 1;
+  // short texts get shorter windows, otherwise a paragraph of 30 words can never
+  // be compared and every short profile looked like a verbatim copy
+  const n = Math.min(5, Math.max(2, Math.floor(b.length / 4)));
   const grams = new Set();
-  for (let i = 0; i + 5 <= a.length; i++) grams.add(a.slice(i, i + 5).join(' '));
+  for (let i = 0; i + n <= a.length; i++) grams.add(a.slice(i, i + n).join(' '));
   let hit = 0, total = 0;
-  for (let i = 0; i + 5 <= b.length; i++) { total++; if (grams.has(b.slice(i, i + 5).join(' '))) hit++; }
+  for (let i = 0; i + n <= b.length; i++) { total++; if (grams.has(b.slice(i, i + n).join(' '))) hit++; }
   return total ? hit / total : 0;
 }
+
+// A faithful rewrite of a short profile still shares plenty of five-word
+// sequences, so a plain overlap ratio flags honest work. What actually matters
+// is whether a whole sentence was lifted: measure the longest identical run.
+function longestRun(a, b) {
+  const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9äöüß ]+/g, ' ').split(/\s+/).filter(Boolean);
+  const A = norm(a), B = norm(b);
+  if (!A.length || !B.length) return 0;
+  let best = 0;
+  const dp = new Array(B.length + 1).fill(0);
+  for (let i = 1; i <= A.length; i++) {
+    let prev = 0;
+    for (let j = 1; j <= B.length; j++) {
+      const tmp = dp[j];
+      dp[j] = A[i - 1] === B[j - 1] ? prev + 1 : 0;
+      if (dp[j] > best) best = dp[j];
+      prev = tmp;
+    }
+  }
+  return best;
+}
+function profileIsLifted(outProfile, cvProfile) {
+  if (!outProfile || !cvProfile) return false;
+  const ratio = overlap(outProfile, cvProfile);
+  const run = longestRun(outProfile, cvProfile);
+  return run >= 14 || ratio > 0.92;
+}
+
 function profileOf(text) {
   const m = /(?:^|\n)[\s\-–—•*#=_]*(?:PROFILE|PROFIL|SUMMARY|PROFILBESCHREIBUNG)[\s\-–—•*#=_:]*\n([\s\S]{40,1500}?)(?=\n[\s\-–—•*#=_]*(?:CORE SKILLS|SKILLS|KENNTNISSE|PROFESSIONAL EXPERIENCE|BERUFSERFAHRUNG|EXPERIENCE|EDUCATION|AUSBILDUNG)\b)/i.exec(String(text || ''));
   return m ? m[1] : '';
@@ -344,14 +375,15 @@ export default async function handler(req, res) {
       const tooSimilar = overlap(text, cv);
       const profOut = profileOf(text), profCv = profileOf(cv);
       const profileCopy = profOut && profCv ? overlap(profOut, profCv) : 0;
+      const profileLifted = profileIsLifted(profOut, profCv);
       const badVoice = voiceCheck(text);
       let claims = await claimCheck(text, cv, key, jobTitle);
       if (claims.skipped) claims = await claimCheck(text, cv, key, jobTitle);
       const unsupported = claims.unsupported || [];
       const unverified = claims.skipped;
       const prof = await profileEvidence(profOut, cv, key);
-      if (bad || badVoice || unverified || !prof.ok || text.length < 400 || tooSimilar > 0.8 || profileCopy > 0.6 || unsupported.length) {
-        const hint = !prof.ok ? 'These PROFILE sentences are not supported by a line of the CV, so remove them or replace them with a statement the CV supports: ' + prof.missing.slice(0, 4).map(x => '"' + x + '"').join(' | ') + '.' : unverified ? 'The checker could not verify your claims. Keep every statement to a fact the CV states in a single line.' : bad ? 'Your previous answer failed this check: it used "' + bad + '", which is not in the CV. Use only wording and facts from the CV.' : badVoice ? 'Your previous answer wrote about "this candidate" or "the candidate". Write in the CV\'s own voice, never in the third person.' : unsupported.length ? 'These sentences are not supported by the CV, so remove or rewrite them: ' + unsupported.slice(0, 6).map(x => '"' + String(x.text).slice(0, 160) + '"').join(' | ') + '. Every statement must trace to a line of the CV.' : profileCopy > 0.6 ? 'Your previous PROFILE paragraph copied the CV almost word for word. Write the PROFILE as two or three new sentences of your own that answer this ad, using only facts the CV states.' : 'Your previous answer copied the CV too closely. Rewrite the profile and the bullets in different words.';
+      if (bad || badVoice || unverified || !prof.ok || text.length < 400 || tooSimilar > 0.8 || profileLifted || unsupported.length) {
+        const hint = !prof.ok ? 'These PROFILE sentences are not supported by a line of the CV, so remove them or replace them with a statement the CV supports: ' + prof.missing.slice(0, 4).map(x => '"' + x + '"').join(' | ') + '.' : unverified ? 'The checker could not verify your claims. Keep every statement to a fact the CV states in a single line.' : bad ? 'Your previous answer failed this check: it used "' + bad + '", which is not in the CV. Use only wording and facts from the CV.' : badVoice ? 'Your previous answer wrote about "this candidate" or "the candidate". Write in the CV\'s own voice, never in the third person.' : unsupported.length ? 'These sentences are not supported by the CV, so remove or rewrite them: ' + unsupported.slice(0, 6).map(x => '"' + String(x.text).slice(0, 160) + '"').join(' | ') + '. Every statement must trace to a line of the CV.' : profileLifted ? 'Your previous PROFILE paragraph copied the CV almost word for word. Write the PROFILE as two or three new sentences of your own that answer this ad, using only facts the CV states.' : 'Your previous answer copied the CV too closely. Rewrite the profile and the bullets in different words.';
         for (const temp of [0.6, 0.85]) {
         const r2 = await fetch(ENDPOINT, {
           method: 'POST',
@@ -369,15 +401,16 @@ export default async function handler(req, res) {
           const sim2 = overlap(t2, cv);
           const p2 = profileOf(t2), p2c = profileOf(cv);
           const prof2 = p2 && p2c ? overlap(p2, p2c) : 0;
+          const lifted2 = profileIsLifted(p2, p2c);
           const v2 = voiceCheck(t2);
           const c2r = await claimCheck(t2, cv, key, jobTitle);
           const u2 = c2r.unsupported || [];
           const unv2 = c2r.skipped;
           const prof2c = await profileEvidence(p2, cv, key);
-          if (!bad2 && !v2 && !unv2 && prof2c.ok && !u2.length && t2.length >= 400 && sim2 <= 0.8 && prof2 <= 0.6) { if (verifiedCache.size > 200) verifiedCache.clear(); verifiedCache.set(ck, t2); return res.status(200).json({ cv: t2, model: j2.modelVersion || MODEL, retried: true, overlap: Number(sim2.toFixed(2)), profileOverlap: Number(prof2.toFixed(2)), claimsChecked: !c2r.skipped }); }
+          if (!bad2 && !v2 && !unv2 && prof2c.ok && !u2.length && t2.length >= 400 && sim2 <= 0.8 && !lifted2) { if (verifiedCache.size > 200) verifiedCache.clear(); verifiedCache.set(ck, t2); return res.status(200).json({ cv: t2, model: j2.modelVersion || MODEL, retried: true, overlap: Number(sim2.toFixed(2)), profileOverlap: Number(prof2.toFixed(2)), claimsChecked: !c2r.skipped }); }
         }
         }
-        return res.status(422).json({ error: bad ? 'fact check failed on ' + bad : badVoice ? 'third-person voice' : !prof.ok ? 'profile claim without a CV line: ' + String(prof.missing[0] || '').slice(0, 120) : unverified ? 'claims could not be verified' : unsupported.length ? 'unsupported claim: ' + String(unsupported[0].text).slice(0, 120) : tooSimilar > 0.8 ? 'rewrite was a copy of the CV' : profileCopy > 0.6 ? 'profile was copied from the CV' : 'rewrite too short' });
+        return res.status(422).json({ error: bad ? 'fact check failed on ' + bad : badVoice ? 'third-person voice' : !prof.ok ? 'profile claim without a CV line: ' + String(prof.missing[0] || '').slice(0, 120) : unverified ? 'claims could not be verified' : unsupported.length ? 'unsupported claim: ' + String(unsupported[0].text).slice(0, 120) : tooSimilar > 0.8 ? 'rewrite was a copy of the CV' : profileLifted ? 'profile was copied from the CV' : 'rewrite too short' });
       }
       if (verifiedCache.size > 200) verifiedCache.clear();
       verifiedCache.set(ck, text);
