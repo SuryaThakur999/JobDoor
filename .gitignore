@@ -4,3 +4,5 @@ dist/
 snapshots/
 react-ui/public/
 react-ui/src/legacy/
+.env.local
+.env*.local
